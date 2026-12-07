@@ -1,0 +1,1 @@
+Preserve Palm UI public behavior and token-based CSS. Keep state and DOM behavior independent of frameworks, use strict TypeScript, test edge cases and package exports. Do not modify the private source workspace. Vue adapters belong in palmui/vue.
