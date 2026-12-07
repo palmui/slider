@@ -1,0 +1,214 @@
+import { listenFormReset } from '@palmui/core'
+import { clampNumber } from '@palmui/forms/number'
+import { sliderBounds, snapSliderValue, trackBounds, trackIndex, trackValue, trackPositions, thumbBounds } from './range.js'
+
+interface BaseOptions<T> {
+  readonly min?: number
+  readonly max?: number
+  readonly step?: number
+  readonly disabled?: boolean
+  readonly readonly?: boolean
+  readonly onInput?: (value:T)=>void
+  readonly onCommit?: (value:T)=>void
+}
+export interface SliderBinding<T>{
+  readonly value:T
+  setValue(value:T):void
+  setDisabled(value:boolean):void
+  setReadonly(value:boolean):void
+  destroy():void
+}
+function rtl(element:Element){return element.ownerDocument.defaultView?.getComputedStyle(element).direction==='rtl'}
+function ariaReadonly(input:HTMLInputElement,value:boolean){if(value)input.setAttribute('aria-readonly','true');else input.removeAttribute('aria-readonly')}
+function listen<K extends keyof HTMLElementEventMap>(element:HTMLElement,type:K,handler:(event:HTMLElementEventMap[K])=>void,cleanups:(()=>void)[]){
+  element.addEventListener(type,handler);cleanups.push(()=>element.removeEventListener(type,handler))
+}
+const isValueKey=(key:string)=>['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(key)
+export interface ElasticSliderOptions extends BaseOptions<number>{
+  readonly value?:number
+  readonly format?: (value:number)=>string
+}
+/** Bind the original elastic markup, with an accessible native range and pointer gesture ownership. */
+export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,options:ElasticSliderOptions={}):SliderBinding<number>{
+  if(input.type!=='range'||!root.contains(input))throw new TypeError('Expected native range inside slider root')
+  const bounds=sliderBounds(options.min??0,options.max??100,options.step??1)
+  let value=snapSliderValue(options.value??input.valueAsNumber,bounds)
+  const initial=value
+  let disabled=options.disabled??input.disabled,readonly=options.readonly??false,destroyed=false
+  const output=root.querySelector<HTMLElement>('.palm-ui-slider__value')
+  let gesture:{id:number;x:number;y:number;ratio:number;left:number;width:number;direction:1|-1;moved:boolean;changed:boolean}|undefined
+  const cleanups:(()=>void)[]=[]
+  function progress(){return bounds.max>bounds.min?(value-bounds.min)/(bounds.max-bounds.min):0}
+  function render(){
+    input.min=String(bounds.min);input.max=String(bounds.max);input.step=String(bounds.step);input.value=String(value)
+    input.disabled=disabled;ariaReadonly(input,readonly)
+    root.toggleAttribute('data-disabled',disabled);root.toggleAttribute('data-readonly',readonly)
+    root.style.setProperty('--palm-slider-progress',`${progress()*100}%`)
+    if(output)output.textContent=options.format?.(value)??String(value)
+    if(options.format)input.setAttribute('aria-valuetext',options.format(value))
+  }
+  function update(next:number,notify=true){
+    const normalized=snapSliderValue(next,bounds),changed=value!==normalized
+    value=normalized;render()
+    if(changed&&notify)options.onInput?.(value)
+    return changed
+  }
+  function seek(ratio:number){return update(bounds.min+clampNumber(ratio,0,1)*(bounds.max-bounds.min))}
+  function cancel(){
+    const drag=gesture;gesture=undefined
+    root.removeAttribute('data-pressed');root.style.setProperty('--palm-slider-stretch','0px')
+    if(drag&&root.hasPointerCapture(drag.id))root.releasePointerCapture(drag.id)
+  }
+  function start(event:PointerEvent){
+    if(destroyed||disabled||readonly||gesture||!event.isPrimary||event.button!==0)return
+    const rect=root.getBoundingClientRect();if(rect.width<=0)return
+    event.preventDefault();input.focus({preventScroll:true})
+    gesture={id:event.pointerId,x:event.clientX,y:event.clientY,ratio:progress(),left:rect.left,width:rect.width,direction:rtl(root)?-1:1,moved:false,changed:false}
+    root.setPointerCapture(event.pointerId);root.setAttribute('data-pressed','')
+  }
+  function move(event:PointerEvent){
+    const drag=gesture;if(!drag||drag.id!==event.pointerId)return
+    const dx=event.clientX-drag.x,dy=event.clientY-drag.y
+    if(!drag.moved){if(Math.max(Math.abs(dx),Math.abs(dy))<3)return;if(Math.abs(dy)>Math.abs(dx)){cancel();return}drag.moved=true}
+    const ratio=drag.ratio+dx/drag.width*drag.direction
+    const excess=(ratio-clampNumber(ratio,0,1))*drag.width*drag.direction
+    root.style.setProperty('--palm-slider-stretch',`${6*excess/(Math.abs(excess)+24)}px`)
+    drag.changed=seek(ratio)||drag.changed
+  }
+  function finish(event:PointerEvent){
+    const drag=gesture;if(!drag||drag.id!==event.pointerId)return
+    if(event.type==='pointerup'){
+      if(!drag.moved&&Math.abs(event.clientY-drag.y)<3){
+        const ratio=(event.clientX-drag.left)/drag.width
+        drag.changed=seek(drag.direction===1?ratio:1-ratio)||drag.changed
+      }
+      const changed=drag.changed;cancel()
+      if(changed&&!destroyed)options.onCommit?.(value)
+    }else cancel()
+  }
+  listen(root,'pointerdown',start,cleanups);listen(root,'pointermove',move,cleanups)
+  for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)listen(root,type,finish,cleanups)
+  listen(input,'input',()=>{if(disabled||readonly){render();return}if(update(input.valueAsNumber)&&!destroyed)options.onCommit?.(value)},cleanups)
+  listen(input,'keydown',event=>{if(readonly&&isValueKey(event.key))event.preventDefault()},cleanups)
+  cleanups.push(listenFormReset(input,()=>{cancel();update(initial,false)}))
+  render()
+  return {get value(){return value},setValue(next){if(!destroyed){cancel();update(next,false)}},setDisabled(next){if(!destroyed){cancel();disabled=next;render()}},setReadonly(next){if(!destroyed){cancel();readonly=next;render()}},destroy(){if(destroyed)return;destroyed=true;cancel();for(const dispose of cleanups)dispose()}}
+}
+
+export interface TrackThumb {readonly element:HTMLElement;readonly input:HTMLInputElement}
+export interface TrackSliderElements {readonly root:HTMLElement;readonly axis:HTMLElement;readonly rail:HTMLElement;readonly thumbs:readonly TrackThumb[]}
+export interface TrackSliderOptions extends BaseOptions<readonly number[]>{
+  readonly values?:readonly number[]
+  readonly minStepsBetweenThumbs?:number
+  readonly orientation?:'horizontal'|'vertical'
+  readonly inverted?:boolean
+  readonly format?:(value:number)=>string
+  readonly formatSummary?:(values:readonly number[])=>string
+}
+/** The number and identity of thumbs are fixed for the lifetime of a binding. */
+export function mountTrackSlider(elements:TrackSliderElements,options:TrackSliderOptions={}):SliderBinding<readonly number[]>{
+  const {root,axis,rail}=elements,thumbs=[...elements.thumbs]
+  if(!root.contains(axis)||!axis.contains(rail)||!thumbs.length||new Set(thumbs.map(t=>t.input)).size!==thumbs.length||new Set(thumbs.map(t=>t.element)).size!==thumbs.length||thumbs.some(t=>t.input.type!=='range'||!rail.contains(t.element)||!t.element.contains(t.input)))throw new TypeError('Invalid track slider markup')
+  const bounds=trackBounds(options.min??0,options.max??100,options.step??1)
+  const requested=Number.isFinite(options.minStepsBetweenThumbs)?Math.max(0,Math.floor(options.minStepsBetweenThumbs!)):0
+  const gap=thumbs.length>1?Math.min(requested,Math.floor(bounds.regularSteps/(thumbs.length-1))):0
+  function normalize(values:readonly number[]){if(values.length!==thumbs.length)throw new RangeError('Track slider thumb count cannot change');return trackPositions(values,bounds,gap)}
+  let positions=normalize(options.values??thumbs.map(t=>t.input.valueAsNumber))
+  const initial=[...positions]
+  const orientation=options.orientation??'horizontal',inverted=options.inverted??false
+  let disabled=options.disabled??false,readonly=options.readonly??false,destroyed=false
+  const cleanups:(()=>void)[]=[]
+  const summary=root.querySelector<HTMLElement>('.palm-ui-slider-track__summary')
+  const marks=[...rail.querySelectorAll<HTMLElement>('[data-slider-mark]')].flatMap(element=>{
+    const value=Number(element.getAttribute('data-slider-mark'));return Number.isFinite(value)&&value>=bounds.min&&value<=bounds.max?[{element,value}]:[]
+  })
+  const values=()=>positions.map(index=>trackValue(index,bounds))
+  const format=(value:number)=>options.format?.(value)??String(value)
+  const position=(value:number)=>{const ratio=bounds.max>bounds.min?(value-bounds.min)/(bounds.max-bounds.min):0;return(inverted?1-ratio:ratio)*100}
+  let gesture:{id:number;index:number;x:number;y:number;offset:number;measure:(e:PointerEvent)=>number;moved:boolean;changed:boolean}|undefined
+  function render(){
+    const current=values()
+    root.toggleAttribute('data-disabled',disabled);root.toggleAttribute('data-readonly',readonly)
+    root.setAttribute('data-orientation',orientation)
+    const start=position(thumbs.length>1?current[0]!:bounds.min),end=position(current.at(-1)!)
+    rail.style.setProperty('--palm-slider-track-start',`${Math.min(start,end)}%`)
+    rail.style.setProperty('--palm-slider-track-length',`${Math.abs(start-end)}%`)
+    for(const [index,{element,input}] of thumbs.entries()){
+      const limit=thumbBounds(positions,index,bounds,gap)
+      input.min=String(trackValue(limit.min,bounds));input.max=String(trackValue(limit.max,bounds));input.step='any'
+      input.value=String(current[index]);input.disabled=disabled
+      ariaReadonly(input,readonly);input.setAttribute('aria-orientation',orientation);input.setAttribute('aria-valuemin',input.min);input.setAttribute('aria-valuemax',input.max);input.setAttribute('aria-valuetext',format(current[index]!))
+      element.style.setProperty('--palm-slider-track-position',`${position(current[index]!)}%`)
+      element.toggleAttribute('data-active',gesture?.index===index)
+      const bubble=element.querySelector<HTMLElement>('.palm-ui-slider-track__bubble')
+      if(bubble)bubble.textContent=format(current[index]!)
+    }
+    for(const {element,value} of marks){
+      element.style.setProperty('--palm-slider-track-position',`${position(value)}%`)
+      element.toggleAttribute('data-in-range',value>=(thumbs.length>1?current[0]!:bounds.min)&&value<=current.at(-1)!)
+      if(element.tagName==='BUTTON')(element as HTMLButtonElement).disabled=disabled||readonly
+    }
+    if(summary)summary.textContent=options.formatSummary?.(current)??current.map(format).join(' – ')
+  }
+  function constrain(index:number,target:number){const limit=thumbBounds(positions,index,bounds,gap);return clampNumber(target,limit.min,limit.max)}
+  function nearest(value:number){
+    const target=trackIndex(value,bounds)
+    return positions.reduce((best,p,index)=>{
+      const distance=Math.abs(trackValue(p,bounds)-value),old=Math.abs(trackValue(positions[best]!,bounds)-value)
+      return distance<old||(distance===old&&Math.abs(constrain(index,target)-target)<Math.abs(constrain(best,target)-target))?index:best
+    },0)
+  }
+  function update(index:number,target:number,commit=true){
+    if(destroyed||disabled||readonly||positions[index]===undefined)return false
+    const next=constrain(index,target)
+    if(next===positions[index])return false
+    positions[index]=next;render();options.onInput?.(values())
+    if(commit&&!destroyed)options.onCommit?.(values())
+    return true
+  }
+  function cancel(){
+    const drag=gesture;gesture=undefined
+    for(const {element} of thumbs)element.removeAttribute('data-active')
+    if(drag&&axis.hasPointerCapture(drag.id))axis.releasePointerCapture(drag.id)
+  }
+  function start(event:PointerEvent){
+    if(destroyed||disabled||readonly||gesture||!event.isPrimary||event.button!==0||(event.target as Element).closest('button'))return
+    const rect=rail.getBoundingClientRect(),vertical=orientation==='vertical',reverse=!vertical&&rtl(axis),size=vertical?rect.height:rect.width
+    if(size<=0)return
+    const measure=(e:PointerEvent)=>{const ratio=(vertical?rect.bottom-e.clientY:reverse?rect.right-e.clientX:e.clientX-rect.left)/size;return inverted?1-ratio:ratio}
+    const ratio=measure(event)
+    const hit=thumbs.findIndex(({element})=>{if(!element.contains(event.target as Node))return false;const r=element.getBoundingClientRect();return event.clientX>=r.left&&event.clientX<=r.right&&event.clientY>=r.top&&event.clientY<=r.bottom})
+    const index=hit>=0?hit:nearest(bounds.min+clampNumber(ratio,0,1)*(bounds.max-bounds.min))
+    const offset=hit>=0&&bounds.max>bounds.min?(trackValue(positions[index]!,bounds)-bounds.min)/(bounds.max-bounds.min)-ratio:0
+    event.preventDefault();thumbs[index]!.input.focus({preventScroll:true});axis.setPointerCapture(event.pointerId)
+    gesture={id:event.pointerId,index,x:event.clientX,y:event.clientY,offset,measure,moved:false,changed:false}
+    render()
+  }
+  function seek(event:PointerEvent,drag:NonNullable<typeof gesture>){const ratio=clampNumber(drag.measure(event)+drag.offset,0,1);drag.changed=update(drag.index,trackIndex(bounds.min+ratio*(bounds.max-bounds.min),bounds),false)||drag.changed}
+  function move(event:PointerEvent){
+    const drag=gesture;if(!drag||drag.id!==event.pointerId)return
+    if(!drag.moved){const x=Math.abs(event.clientX-drag.x),y=Math.abs(event.clientY-drag.y);if(Math.max(x,y)<3)return;if(orientation==='vertical'?x>y:y>x){cancel();return}drag.moved=true}
+    seek(event,drag)
+  }
+  function finish(event:PointerEvent){
+    const drag=gesture;if(!drag||drag.id!==event.pointerId)return
+    if(event.type==='pointerup'){seek(event,drag);const changed=drag.changed;cancel();if(changed&&!destroyed)options.onCommit?.(values())}else cancel()
+  }
+  listen(axis,'pointerdown',start,cleanups);listen(axis,'pointermove',move,cleanups)
+  for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)listen(axis,type,finish,cleanups)
+  for(const [index,{input}] of thumbs.entries()){
+    listen(input,'keydown',event=>{
+      if(event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||!isValueKey(event.key))return
+      event.preventDefault();const current=positions[index]!,stride=(event.shiftKey?10:1)*(inverted?-1:1),horizontal=orientation==='horizontal'&&rtl(input)?-1:1
+      const targets:Record<string,number>={ArrowRight:current+stride*horizontal,ArrowLeft:current-stride*horizontal,ArrowUp:current+stride,ArrowDown:current-stride,Home:0,End:bounds.last,PageUp:current+10,PageDown:current-10}
+      const next=targets[event.key];if(next!==undefined)update(index,next)
+    },cleanups)
+    listen(input,'input',()=>{update(index,trackIndex(input.valueAsNumber,bounds));render()},cleanups)
+  }
+  for(const {element,value} of marks)if(element.tagName==='BUTTON'){
+    (element as HTMLButtonElement).type='button';listen(element,'click',()=>{if(disabled||readonly)return;const index=nearest(value);thumbs[index]!.input.focus({preventScroll:true});update(index,trackIndex(value,bounds))},cleanups)
+  }
+  cleanups.push(listenFormReset(thumbs[0]!.input,()=>{cancel();positions=[...initial];render()}))
+  render()
+  return {get value(){return values()},setValue(next){if(!destroyed){const normalized=normalize(next);cancel();positions=normalized;render()}},setDisabled(next){if(!destroyed){cancel();disabled=next;render()}},setReadonly(next){if(!destroyed){cancel();readonly=next;render()}},destroy(){if(destroyed)return;destroyed=true;cancel();for(const dispose of cleanups)dispose()}}
+}
