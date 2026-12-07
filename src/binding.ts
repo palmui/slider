@@ -34,7 +34,8 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   const bounds=sliderBounds(options.min??0,options.max??100,options.step??1)
   let value=snapSliderValue(options.value??input.valueAsNumber,bounds)
   const initial=value
-  let disabled=options.disabled??input.disabled,readonly=options.readonly??false,destroyed=false
+  let disabled=options.disabled??input.disabled,readonly=options.readonly??false,destroyed=false,revision=0
+  const locked=()=>disabled||readonly||input.matches(':disabled')
   const output=root.querySelector<HTMLElement>('.palm-ui-slider__value')
   let gesture:{id:number;x:number;y:number;ratio:number;left:number;width:number;direction:1|-1;moved:boolean;changed:boolean}|undefined
   const cleanups:(()=>void)[]=[]
@@ -50,7 +51,7 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   function update(next:number,notify=true){
     const normalized=snapSliderValue(next,bounds),changed=value!==normalized
     value=normalized;render()
-    if(changed&&notify)options.onInput?.(value)
+    if(changed&&notify)options.onInput?.(normalized)
     return changed
   }
   function seek(ratio:number){return update(bounds.min+clampNumber(ratio,0,1)*(bounds.max-bounds.min))}
@@ -60,14 +61,16 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
     if(drag&&root.hasPointerCapture(drag.id))root.releasePointerCapture(drag.id)
   }
   function start(event:PointerEvent){
-    if(destroyed||disabled||readonly||gesture||!event.isPrimary||event.button!==0)return
+    if(destroyed||locked()||gesture||!event.isPrimary||event.button!==0||event.defaultPrevented)return
     const rect=root.getBoundingClientRect();if(rect.width<=0)return
     event.preventDefault();input.focus({preventScroll:true})
+    if(destroyed||locked()||gesture)return
     gesture={id:event.pointerId,x:event.clientX,y:event.clientY,ratio:progress(),left:rect.left,width:rect.width,direction:rtl(root)?-1:1,moved:false,changed:false}
     root.setPointerCapture(event.pointerId);root.setAttribute('data-pressed','')
   }
   function move(event:PointerEvent){
     const drag=gesture;if(!drag||drag.id!==event.pointerId)return
+    if(locked()){cancel();return}
     const dx=event.clientX-drag.x,dy=event.clientY-drag.y
     if(!drag.moved){if(Math.max(Math.abs(dx),Math.abs(dy))<3)return;if(Math.abs(dy)>Math.abs(dx)){cancel();return}drag.moved=true}
     const ratio=drag.ratio+dx/drag.width*drag.direction
@@ -78,21 +81,26 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   function finish(event:PointerEvent){
     const drag=gesture;if(!drag||drag.id!==event.pointerId)return
     if(event.type==='pointerup'){
-      if(!drag.moved&&Math.abs(event.clientY-drag.y)<3){
+      if(locked()){cancel();return}
+      const dx=event.clientX-drag.x,dy=event.clientY-drag.y
+      if(drag.moved||(Math.abs(dx)>=3&&Math.abs(dx)>=Math.abs(dy))){
+        drag.changed=seek(drag.ratio+dx/drag.width*drag.direction)||drag.changed
+      }else if(Math.max(Math.abs(dx),Math.abs(dy))<3){
         const ratio=(event.clientX-drag.left)/drag.width
         drag.changed=seek(drag.direction===1?ratio:1-ratio)||drag.changed
       }
+      if(gesture!==drag)return
       const changed=drag.changed;cancel()
       if(changed&&!destroyed)options.onCommit?.(value)
     }else cancel()
   }
   listen(root,'pointerdown',start,cleanups);listen(root,'pointermove',move,cleanups)
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)listen(root,type,finish,cleanups)
-  listen(input,'input',()=>{if(disabled||readonly){render();return}if(update(input.valueAsNumber)&&!destroyed)options.onCommit?.(value)},cleanups)
-  listen(input,'keydown',event=>{if(readonly&&isValueKey(event.key))event.preventDefault()},cleanups)
-  cleanups.push(listenFormReset(input,()=>{cancel();update(initial,false)}))
+  listen(input,'input',()=>{if(locked()){render();return}const before=revision;if(update(input.valueAsNumber)&&!destroyed&&before===revision)options.onCommit?.(value)},cleanups)
+  listen(input,'keydown',event=>{if(locked()&&isValueKey(event.key))event.preventDefault()},cleanups)
+  cleanups.push(listenFormReset(input,()=>{revision++;cancel();update(initial,false)}))
   render()
-  return {get value(){return value},setValue(next){if(!destroyed){cancel();update(next,false)}},setDisabled(next){if(!destroyed){cancel();disabled=next;render()}},setReadonly(next){if(!destroyed){cancel();readonly=next;render()}},destroy(){if(destroyed)return;destroyed=true;cancel();for(const dispose of cleanups)dispose()}}
+  return {get value(){return value},setValue(next){if(!destroyed){const normalized=snapSliderValue(next,bounds);if(normalized!==value){revision++;cancel();update(normalized,false)}}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy(){if(destroyed)return;destroyed=true;cancel();for(const dispose of cleanups)dispose()}}
 }
 
 export interface TrackThumb {readonly element:HTMLElement;readonly input:HTMLInputElement}
@@ -109,6 +117,7 @@ export interface TrackSliderOptions extends BaseOptions<readonly number[]>{
 export function mountTrackSlider(elements:TrackSliderElements,options:TrackSliderOptions={}):SliderBinding<readonly number[]>{
   const {root,axis,rail}=elements,thumbs=[...elements.thumbs]
   if(!root.contains(axis)||!axis.contains(rail)||!thumbs.length||new Set(thumbs.map(t=>t.input)).size!==thumbs.length||new Set(thumbs.map(t=>t.element)).size!==thumbs.length||thumbs.some(t=>t.input.type!=='range'||!rail.contains(t.element)||!t.element.contains(t.input)))throw new TypeError('Invalid track slider markup')
+  if(thumbs.some(t=>t.input.form!==thumbs[0]!.input.form))throw new TypeError('Track thumbs must share one form owner')
   const bounds=trackBounds(options.min??0,options.max??100,options.step??1)
   const requested=Number.isFinite(options.minStepsBetweenThumbs)?Math.max(0,Math.floor(options.minStepsBetweenThumbs!)):0
   const gap=thumbs.length>1?Math.min(requested,Math.floor(bounds.regularSteps/(thumbs.length-1))):0
@@ -116,7 +125,8 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
   let positions=normalize(options.values??thumbs.map(t=>t.input.valueAsNumber))
   const initial=[...positions]
   const orientation=options.orientation??'horizontal',inverted=options.inverted??false
-  let disabled=options.disabled??false,readonly=options.readonly??false,destroyed=false
+  let disabled=options.disabled??thumbs.every(t=>t.input.disabled),readonly=options.readonly??false,destroyed=false,revision=0
+  const locked=()=>disabled||readonly||thumbs.some(t=>t.input.matches(':disabled'))
   const cleanups:(()=>void)[]=[]
   const summary=root.querySelector<HTMLElement>('.palm-ui-slider-track__summary')
   const marks=[...rail.querySelectorAll<HTMLElement>('[data-slider-mark]')].flatMap(element=>{
@@ -159,11 +169,12 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     },0)
   }
   function update(index:number,target:number,commit=true){
-    if(destroyed||disabled||readonly||positions[index]===undefined)return false
+    if(destroyed||locked()||positions[index]===undefined)return false
     const next=constrain(index,target)
     if(next===positions[index])return false
+    const before=revision
     positions[index]=next;render();options.onInput?.(values())
-    if(commit&&!destroyed)options.onCommit?.(values())
+    if(commit&&!destroyed&&before===revision)options.onCommit?.(values())
     return true
   }
   function cancel(){
@@ -172,7 +183,7 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     if(drag&&axis.hasPointerCapture(drag.id))axis.releasePointerCapture(drag.id)
   }
   function start(event:PointerEvent){
-    if(destroyed||disabled||readonly||gesture||!event.isPrimary||event.button!==0||(event.target as Element).closest('button'))return
+    if(destroyed||locked()||gesture||!event.isPrimary||event.button!==0||event.defaultPrevented||(event.target as Element).closest('button'))return
     const rect=rail.getBoundingClientRect(),vertical=orientation==='vertical',reverse=!vertical&&rtl(axis),size=vertical?rect.height:rect.width
     if(size<=0)return
     const measure=(e:PointerEvent)=>{const ratio=(vertical?rect.bottom-e.clientY:reverse?rect.right-e.clientX:e.clientX-rect.left)/size;return inverted?1-ratio:ratio}
@@ -180,19 +191,29 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     const hit=thumbs.findIndex(({element})=>{if(!element.contains(event.target as Node))return false;const r=element.getBoundingClientRect();return event.clientX>=r.left&&event.clientX<=r.right&&event.clientY>=r.top&&event.clientY<=r.bottom})
     const index=hit>=0?hit:nearest(bounds.min+clampNumber(ratio,0,1)*(bounds.max-bounds.min))
     const offset=hit>=0&&bounds.max>bounds.min?(trackValue(positions[index]!,bounds)-bounds.min)/(bounds.max-bounds.min)-ratio:0
-    event.preventDefault();thumbs[index]!.input.focus({preventScroll:true});axis.setPointerCapture(event.pointerId)
+    event.preventDefault();thumbs[index]!.input.focus({preventScroll:true})
+    if(destroyed||locked()||gesture)return
+    axis.setPointerCapture(event.pointerId)
     gesture={id:event.pointerId,index,x:event.clientX,y:event.clientY,offset,measure,moved:false,changed:false}
     render()
   }
   function seek(event:PointerEvent,drag:NonNullable<typeof gesture>){const ratio=clampNumber(drag.measure(event)+drag.offset,0,1);drag.changed=update(drag.index,trackIndex(bounds.min+ratio*(bounds.max-bounds.min),bounds),false)||drag.changed}
   function move(event:PointerEvent){
     const drag=gesture;if(!drag||drag.id!==event.pointerId)return
+    if(locked()){cancel();return}
     if(!drag.moved){const x=Math.abs(event.clientX-drag.x),y=Math.abs(event.clientY-drag.y);if(Math.max(x,y)<3)return;if(orientation==='vertical'?x>y:y>x){cancel();return}drag.moved=true}
     seek(event,drag)
   }
   function finish(event:PointerEvent){
     const drag=gesture;if(!drag||drag.id!==event.pointerId)return
-    if(event.type==='pointerup'){seek(event,drag);const changed=drag.changed;cancel();if(changed&&!destroyed)options.onCommit?.(values())}else cancel()
+    if(event.type==='pointerup'){
+      if(locked()){cancel();return}
+      const x=Math.abs(event.clientX-drag.x),y=Math.abs(event.clientY-drag.y)
+      if(!drag.moved&&Math.max(x,y)>=3&&(orientation==='vertical'?x>y:y>x)){cancel();return}
+      seek(event,drag)
+      if(gesture!==drag)return
+      const changed=drag.changed;cancel();if(changed&&!destroyed)options.onCommit?.(values())
+    }else cancel()
   }
   listen(axis,'pointerdown',start,cleanups);listen(axis,'pointermove',move,cleanups)
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)listen(axis,type,finish,cleanups)
@@ -206,9 +227,9 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     listen(input,'input',()=>{update(index,trackIndex(input.valueAsNumber,bounds));render()},cleanups)
   }
   for(const {element,value} of marks)if(element.tagName==='BUTTON'){
-    (element as HTMLButtonElement).type='button';listen(element,'click',()=>{if(disabled||readonly)return;const index=nearest(value);thumbs[index]!.input.focus({preventScroll:true});update(index,trackIndex(value,bounds))},cleanups)
+    (element as HTMLButtonElement).type='button';listen(element,'click',()=>{if(locked())return;const index=nearest(value);thumbs[index]!.input.focus({preventScroll:true});update(index,trackIndex(value,bounds))},cleanups)
   }
-  cleanups.push(listenFormReset(thumbs[0]!.input,()=>{cancel();positions=[...initial];render()}))
+  cleanups.push(listenFormReset(thumbs[0]!.input,()=>{revision++;cancel();positions=[...initial];render()}))
   render()
-  return {get value(){return values()},setValue(next){if(!destroyed){const normalized=normalize(next);cancel();positions=normalized;render()}},setDisabled(next){if(!destroyed){cancel();disabled=next;render()}},setReadonly(next){if(!destroyed){cancel();readonly=next;render()}},destroy(){if(destroyed)return;destroyed=true;cancel();for(const dispose of cleanups)dispose()}}
+  return {get value(){return values()},setValue(next){if(!destroyed){const normalized=normalize(next);if(normalized.some((position,i)=>position!==positions[i])){revision++;cancel();positions=normalized;render()}}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy(){if(destroyed)return;destroyed=true;cancel();for(const dispose of cleanups)dispose()}}
 }

@@ -22,3 +22,22 @@ test('track enforces the grid and gap, exposes ARIA bounds and submits actual va
   await page.getByRole('button',{name:'Reset'}).click();await expect(min).toHaveValue('0');await expect(max).toHaveValue('10')
   expect(await page.evaluate(()=>commits)).toEqual([[6,10],[6,9],[3,10]])
 })
+
+test('native slider respects disabled fieldsets and discards stale commits after authoritative updates',async({page})=>{
+  const root=page.locator('#elastic'),input=page.getByRole('slider',{name:'Volume'})
+  const rect=await root.boundingBox()
+  await page.evaluate(()=>{
+    const fieldset=document.createElement('fieldset')
+    const root=document.getElementById('elastic')
+    root.before(fieldset);fieldset.append(root);fieldset.disabled=true
+  })
+  const locked=await root.boundingBox()
+  await page.mouse.click(locked.x+locked.width*.8,locked.y+locked.height/2)
+  await expect(input).toHaveValue('25')
+  await page.evaluate(()=>{document.querySelector('fieldset').disabled=false;window.reconcile=true})
+  await input.focus();await page.keyboard.press('ArrowRight')
+  await expect(input).toHaveValue('25');expect(await page.evaluate(()=>commits)).toEqual([])
+  const live=await root.boundingBox()
+  await page.mouse.click(live.x+live.width*.8,live.y+live.height/2)
+  await expect(input).toHaveValue('25');expect(await page.evaluate(()=>commits)).toEqual([])
+})
