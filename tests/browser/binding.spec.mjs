@@ -78,3 +78,22 @@ test('track native input formats once per thumb and retains unchanged bubble con
  });
  expect(result).toEqual({changed:{formats:2,value:[3,10],sameBubble:true,aria:'3 units'},rejected:{value:'3',formats:2,model:[3,10]}});
 });
+
+test('native slider reset cannot overwrite later model writes or user edits',async({page})=>{
+ const result=await page.evaluate(async()=>{
+   const form=document.querySelector('#form'),tick=()=>new Promise(resolve=>setTimeout(resolve,30));
+   const read=()=>{const data=new FormData(form);return {elastic:elastic.value,volume:data.get('volume'),track:[...track.value],price:data.getAll('price[]')}};
+   const write=(volume,prices)=>{elastic.setValue(volume);track.setValue(prices)};
+   form.reset();write(60,[3,9]);await tick();const afterUpdate=read();
+   form.addEventListener('reset',()=>write(80,[6,9]),{once:true});
+   form.reset();await tick();const duringReset=read();
+   form.reset();write(80,[6,9]);await tick();const sameValue=read();
+   form.reset();const a=document.querySelector('#elastic-input'),b=document.querySelector('#a input');
+   a.value='55';a.dispatchEvent(new Event('input',{bubbles:true}));
+   b.value='3';b.dispatchEvent(new Event('input',{bubbles:true}));
+   await tick();const afterEdit=read();
+   form.reset();await tick();const reset=read();
+   return {afterUpdate,duringReset,sameValue,afterEdit,reset};
+ });
+ expect(result).toEqual({afterUpdate:{elastic:60,volume:'60',track:[3,9],price:['3','9']},duringReset:{elastic:80,volume:'80',track:[6,9],price:['6','9']},sameValue:{elastic:80,volume:'80',track:[6,9],price:['6','9']},afterEdit:{elastic:55,volume:'55',track:[3,9],price:['3','9']},reset:{elastic:25,volume:'25',track:[0,10],price:['0','10']}});
+});

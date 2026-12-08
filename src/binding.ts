@@ -44,7 +44,7 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   const bounds=sliderBounds(options.min??0,options.max??100,options.step??1)
   let value=snapSliderValue(options.value??input.valueAsNumber,bounds)
   const initial=value
-  let disabled=options.disabled??input.disabled,readonly=options.readonly??false,destroyed=false,revision=0
+  let disabled=options.disabled??input.disabled,readonly=options.readonly??false,destroyed=false,revision=0,resetRevision=0
   const locked=()=>disabled||readonly||input.matches(':disabled')
   const output=root.querySelector<HTMLElement>('.palm-ui-slider__value')
   let gesture:{id:number;x:number;y:number;ratio:number;left:number;width:number;direction:1|-1;moved:boolean;changed:boolean}|undefined
@@ -67,6 +67,7 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   }
   function update(next:number,notify=true,reconcile=true){
     const normalized=snapSliderValue(next,bounds),changed=value!==normalized
+    if(changed)resetRevision++
     value=normalized;if(changed||reconcile)render()
     if(changed&&notify)options.onInput?.(normalized)
     return changed
@@ -119,10 +120,13 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)listen(root,type,finish,cleanups)
   listen(input,'input',()=>{if(locked()){render();return}const before=revision;if(update(input.valueAsNumber)&&!destroyed&&before===revision)options.onCommit?.(value)},cleanups)
   listen(input,'keydown',event=>{if(locked()&&isValueKey(event.key))event.preventDefault()},cleanups)
-  cleanups.push(listenFormReset(input,()=>{revision++;cancel();update(initial,false)}))
+  cleanups.push(listenFormReset(input,{capture(){
+    const ticket=resetRevision
+    return ()=>{if(ticket===resetRevision){revision++;cancel();update(initial,false)}else render()}
+  }}))
   render()
   }catch(error){destroy();throw error}
-  return {get value(){return value},setValue(next){if(!destroyed){const normalized=snapSliderValue(next,bounds);if(normalized!==value){revision++;cancel();update(normalized,false)}}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy}
+  return {get value(){return value},setValue(next){if(!destroyed){const normalized=snapSliderValue(next,bounds);resetRevision++;if(normalized!==value){revision++;cancel();update(normalized,false)}else render()}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy}
 }
 
 export interface TrackThumb {readonly element:HTMLElement;readonly input:HTMLInputElement}
@@ -147,7 +151,7 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
   let positions=normalize(options.values??thumbs.map(t=>t.input.valueAsNumber))
   const initial=[...positions]
   const orientation=options.orientation??'horizontal',inverted=options.inverted??false
-  let disabled=options.disabled??thumbs.every(t=>t.input.disabled),readonly=options.readonly??false,destroyed=false,revision=0
+  let disabled=options.disabled??thumbs.every(t=>t.input.disabled),readonly=options.readonly??false,destroyed=false,revision=0,resetRevision=0
   const locked=()=>disabled||readonly||thumbs.some(t=>t.input.matches(':disabled'))
   const cleanups:(()=>void)[]=[]
   const summary=root.querySelector<HTMLElement>('.palm-ui-slider-track__summary')
@@ -201,7 +205,7 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     const next=constrain(index,target)
     if(next===positions[index])return false
     const before=revision
-    positions[index]=next;render();options.onInput?.(values())
+    resetRevision++;positions[index]=next;render();options.onInput?.(values())
     if(commit&&!destroyed&&before===revision)options.onCommit?.(values())
     return true
   }
@@ -260,8 +264,11 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
   for(const {element,value} of marks)if(element.tagName==='BUTTON'){
     (element as HTMLButtonElement).type='button';listen(element,'click',()=>{if(locked())return;const index=nearest(value);thumbs[index]!.input.focus({preventScroll:true});update(index,trackIndex(value,bounds))},cleanups)
   }
-  cleanups.push(listenFormReset(thumbs[0]!.input,()=>{revision++;cancel();positions=[...initial];render()}))
+  cleanups.push(listenFormReset(thumbs[0]!.input,{capture(){
+    const ticket=resetRevision
+    return ()=>{if(ticket===resetRevision){revision++;cancel();positions=[...initial]}render()}
+  }}))
   render()
   }catch(error){destroy();throw error}
-  return {get value(){return values()},setValue(next){if(!destroyed){const normalized=normalize(next);if(normalized.some((position,i)=>position!==positions[i])){revision++;cancel();positions=normalized;render()}}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy}
+  return {get value(){return values()},setValue(next){if(!destroyed){const normalized=normalize(next);resetRevision++;if(normalized.some((position,i)=>position!==positions[i])){revision++;cancel();positions=normalized}render()}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy}
 }
