@@ -58,3 +58,23 @@ test('sliders reject duplicate bindings and release ownership after mount failur
  const input=page.getByRole('slider',{name:'Volume'});await input.focus();await input.press('ArrowRight');await expect(input).toHaveValue('30');
  expect(await page.evaluate(()=>window.commits)).toEqual([30]);
 });
+
+test('track native input formats once per thumb and retains unchanged bubble content',async({page})=>{
+ const result=await page.evaluate(()=>{
+   const el=id=>document.getElementById(id);
+   window.track.destroy();
+   const elements={root:el('track'),axis:el('axis'),rail:el('rail'),thumbs:['a','b'].map(id=>({element:el(id),input:el(id).querySelector('input')}))};
+   let formats=0;
+   const binding=window.mountTrackSlider(elements,{min:0,max:10,step:3,minStepsBetweenThumbs:1,values:[0,10],format:v=>{formats++;return v+' units';}});
+   window.track=binding;
+   const input=elements.thumbs[0].input,other=elements.thumbs[1].element.querySelector('.palm-ui-slider-track__bubble');
+   const original=other.firstChild;
+   formats=0;
+   input.value='3';input.dispatchEvent(new Event('input',{bubbles:true}));
+   const changed={formats,value:[...binding.value],sameBubble:other.firstChild===original,aria:input.getAttribute('aria-valuetext')};
+   binding.setReadonly(true);formats=0;
+   input.value='6';input.dispatchEvent(new Event('input',{bubbles:true}));
+   return {changed,rejected:{value:input.value,formats,model:[...binding.value]}};
+ });
+ expect(result).toEqual({changed:{formats:2,value:[3,10],sameBubble:true,aria:'3 units'},rejected:{value:'3',formats:2,model:[3,10]}});
+});

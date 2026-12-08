@@ -19,7 +19,10 @@ export interface SliderBinding<T>{
   destroy():void
 }
 function rtl(element:Element){return element.ownerDocument.defaultView?.getComputedStyle(element).direction==='rtl'}
-function ariaReadonly(input:HTMLInputElement,value:boolean){if(value)input.setAttribute('aria-readonly','true');else input.removeAttribute('aria-readonly')}
+function attr(element:Element,name:string,value:string){if(element.getAttribute(name)!==value)element.setAttribute(name,value)}
+function text(element:HTMLElement,value:string){if(element.textContent!==value)element.textContent=value}
+function style(element:HTMLElement,name:string,value:string){if(element.style.getPropertyValue(name)!==value)element.style.setProperty(name,value)}
+function ariaReadonly(input:HTMLInputElement,value:boolean){if(value)attr(input,'aria-readonly','true');else input.removeAttribute('aria-readonly')}
 function listen<K extends keyof HTMLElementEventMap>(element:HTMLElement,type:K,handler:(event:HTMLElementEventMap[K])=>void,cleanups:(()=>void)[]){
   element.addEventListener(type,handler);cleanups.push(()=>element.removeEventListener(type,handler))
 }
@@ -49,20 +52,26 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   function progress(){return bounds.max>bounds.min?(value-bounds.min)/(bounds.max-bounds.min):0}
   function render(){
     if(destroyed)return
-    input.min=String(bounds.min);input.max=String(bounds.max);input.step=String(bounds.step);input.value=String(value)
-    input.disabled=disabled;ariaReadonly(input,readonly)
+    const min=String(bounds.min),max=String(bounds.max),step=String(bounds.step),current=String(value)
+    if(input.min!==min)input.min=min
+    if(input.max!==max)input.max=max
+    if(input.step!==step)input.step=step
+    if(input.value!==current)input.value=current
+    if(input.disabled!==disabled)input.disabled=disabled
+    ariaReadonly(input,readonly)
     root.toggleAttribute('data-disabled',disabled);root.toggleAttribute('data-readonly',readonly)
-    root.style.setProperty('--palm-slider-progress',`${progress()*100}%`)
-    if(output)output.textContent=options.format?.(value)??String(value)
-    if(options.format)input.setAttribute('aria-valuetext',options.format(value))
+    style(root,'--palm-slider-progress',`${progress()*100}%`)
+    const formatted=options.format?.(value)??current
+    if(output)text(output,formatted)
+    if(options.format)attr(input,'aria-valuetext',formatted)
   }
-  function update(next:number,notify=true){
+  function update(next:number,notify=true,reconcile=true){
     const normalized=snapSliderValue(next,bounds),changed=value!==normalized
-    value=normalized;render()
+    value=normalized;if(changed||reconcile)render()
     if(changed&&notify)options.onInput?.(normalized)
     return changed
   }
-  function seek(ratio:number){return update(bounds.min+clampNumber(ratio,0,1)*(bounds.max-bounds.min))}
+  function seek(ratio:number){return update(bounds.min+clampNumber(ratio,0,1)*(bounds.max-bounds.min),true,false)}
   function cancel(){
     const drag=gesture;gesture=undefined
     root.removeAttribute('data-pressed');root.style.setProperty('--palm-slider-stretch','0px')
@@ -84,7 +93,7 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
     if(!drag.moved){if(Math.max(Math.abs(dx),Math.abs(dy))<3)return;if(Math.abs(dy)>Math.abs(dx)){cancel();return}drag.moved=true}
     const ratio=drag.ratio+dx/drag.width*drag.direction
     const excess=(ratio-clampNumber(ratio,0,1))*drag.width*drag.direction
-    root.style.setProperty('--palm-slider-stretch',`${6*excess/(Math.abs(excess)+24)}px`)
+    style(root,'--palm-slider-stretch',`${6*excess/(Math.abs(excess)+24)}px`)
     drag.changed=seek(ratio)||drag.changed
   }
   function finish(event:PointerEvent){
@@ -153,26 +162,31 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     if(destroyed)return
     const current=values()
     root.toggleAttribute('data-disabled',disabled);root.toggleAttribute('data-readonly',readonly)
-    root.setAttribute('data-orientation',orientation)
+    attr(root,'data-orientation',orientation)
     const start=position(thumbs.length>1?current[0]!:bounds.min),end=position(current.at(-1)!)
-    rail.style.setProperty('--palm-slider-track-start',`${Math.min(start,end)}%`)
-    rail.style.setProperty('--palm-slider-track-length',`${Math.abs(start-end)}%`)
+    style(rail,'--palm-slider-track-start',`${Math.min(start,end)}%`)
+    style(rail,'--palm-slider-track-length',`${Math.abs(start-end)}%`)
+    const formatted=current.map(format)
     for(const [index,{element,input}] of thumbs.entries()){
       const limit=thumbBounds(positions,index,bounds,gap)
-      input.min=String(trackValue(limit.min,bounds));input.max=String(trackValue(limit.max,bounds));input.step='any'
-      input.value=String(current[index]);input.disabled=disabled
-      ariaReadonly(input,readonly);input.setAttribute('aria-orientation',orientation);input.setAttribute('aria-valuemin',input.min);input.setAttribute('aria-valuemax',input.max);input.setAttribute('aria-valuetext',format(current[index]!))
-      element.style.setProperty('--palm-slider-track-position',`${position(current[index]!)}%`)
+      const min=String(trackValue(limit.min,bounds)),max=String(trackValue(limit.max,bounds)),value=String(current[index])
+      if(input.min!==min)input.min=min
+      if(input.max!==max)input.max=max
+      if(input.step!=='any')input.step='any'
+      if(input.value!==value)input.value=value
+      if(input.disabled!==disabled)input.disabled=disabled
+      ariaReadonly(input,readonly);attr(input,'aria-orientation',orientation);attr(input,'aria-valuemin',min);attr(input,'aria-valuemax',max);attr(input,'aria-valuetext',formatted[index]!)
+      style(element,'--palm-slider-track-position',`${position(current[index]!)}%`)
       element.toggleAttribute('data-active',gesture?.index===index)
       const bubble=element.querySelector<HTMLElement>('.palm-ui-slider-track__bubble')
-      if(bubble)bubble.textContent=format(current[index]!)
+      if(bubble)text(bubble,formatted[index]!)
     }
     for(const {element,value} of marks){
-      element.style.setProperty('--palm-slider-track-position',`${position(value)}%`)
+      style(element,'--palm-slider-track-position',`${position(value)}%`)
       element.toggleAttribute('data-in-range',value>=(thumbs.length>1?current[0]!:bounds.min)&&value<=current.at(-1)!)
-      if(element.tagName==='BUTTON')(element as HTMLButtonElement).disabled=disabled||readonly
+      if(element.tagName==='BUTTON'&&(element as HTMLButtonElement).disabled!==(disabled||readonly))(element as HTMLButtonElement).disabled=disabled||readonly
     }
-    if(summary)summary.textContent=options.formatSummary?.(current)??current.map(format).join(' – ')
+    if(summary)text(summary,options.formatSummary?.(current)??formatted.join(' – '))
   }
   function constrain(index:number,target:number){const limit=thumbBounds(positions,index,bounds,gap);return clampNumber(target,limit.min,limit.max)}
   function nearest(value:number){
@@ -241,7 +255,7 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
       const targets:Record<string,number>={ArrowRight:current+stride*horizontal,ArrowLeft:current-stride*horizontal,ArrowUp:current+stride,ArrowDown:current-stride,Home:0,End:bounds.last,PageUp:current+10,PageDown:current-10}
       const next=targets[event.key];if(next!==undefined)update(index,next)
     },cleanups)
-    listen(input,'input',()=>{update(index,trackIndex(input.valueAsNumber,bounds));render()},cleanups)
+    listen(input,'input',()=>{if(!update(index,trackIndex(input.valueAsNumber,bounds)))render()},cleanups)
   }
   for(const {element,value} of marks)if(element.tagName==='BUTTON'){
     (element as HTMLButtonElement).type='button';listen(element,'click',()=>{if(locked())return;const index=nearest(value);thumbs[index]!.input.focus({preventScroll:true});update(index,trackIndex(value,bounds))},cleanups)
