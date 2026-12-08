@@ -9,6 +9,7 @@ import '@palmui/tokens/palm.css'
 import '../../styles/index.css'
 import {mountElasticSlider,mountTrackSlider} from '../../dist/index.js'
 const el=id=>document.getElementById(id)
+window.mountElasticSlider=mountElasticSlider;window.mountTrackSlider=mountTrackSlider;
 window.inputs=[];window.commits=[];window.reconcile=false
 window.elastic=mountElasticSlider(el('elastic'),el('elastic-input'),{min:0,max:100,step:5,value:25,onInput:v=>{inputs.push(v);if(reconcile)elastic.setValue(25)},onCommit:v=>commits.push(v)})
 window.track=mountTrackSlider({root:el('track'),axis:el('axis'),rail:el('rail'),thumbs:['a','b'].map(id=>({element:el(id),input:el(id).querySelector('input')}))},{min:0,max:10,step:3,minStepsBetweenThumbs:1,values:[0,10],onInput:v=>inputs.push(v),onCommit:v=>commits.push(v)})

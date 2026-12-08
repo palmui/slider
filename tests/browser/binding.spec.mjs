@@ -41,3 +41,20 @@ test('native slider respects disabled fieldsets and discards stale commits after
   await page.mouse.click(live.x+live.width*.8,live.y+live.height/2)
   await expect(input).toHaveValue('25');expect(await page.evaluate(()=>commits)).toEqual([])
 })
+
+test('sliders reject duplicate bindings and release ownership after mount failure',async({page})=>{
+ const result=await page.evaluate(()=>{
+   const root=document.getElementById('elastic'),input=document.getElementById('elastic-input');
+   let duplicate=false,failed=false,trackDuplicate=false;
+   try{window.mountElasticSlider(root,input)}catch{duplicate=true}
+   const elements={root:document.getElementById('track'),axis:document.getElementById('axis'),rail:document.getElementById('rail'),thumbs:['a','b'].map(id=>({element:document.getElementById(id),input:document.getElementById(id).querySelector('input')}))};
+   try{window.mountTrackSlider(elements)}catch{trackDuplicate=true}
+   window.elastic.destroy();
+   try{window.mountElasticSlider(root,input,{format(){throw Error('format')}})}catch{failed=true}
+   window.elastic=window.mountElasticSlider(root,input,{value:25,step:5,onCommit:v=>window.commits.push(v)});
+   return {duplicate,failed,trackDuplicate};
+ });
+ expect(result).toEqual({duplicate:true,failed:true,trackDuplicate:true});
+ const input=page.getByRole('slider',{name:'Volume'});await input.focus();await input.press('ArrowRight');await expect(input).toHaveValue('30');
+ expect(await page.evaluate(()=>window.commits)).toEqual([30]);
+});
