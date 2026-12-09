@@ -68,3 +68,42 @@ test('multiple thumb positions preserve ordering and respect gaps at partial end
   assert.deepEqual(thumbBounds([0, 4], 0, bounds, 0), { min: 0, max: 4 })
   assert.deepEqual(thumbBounds([0], 0, bounds, 0), { min: 0, max: 4 })
 })
+
+test('already representable integer grids retain their requested step and full regular endpoint', () => {
+  const min = 1e16, max = min + 8
+  const bounds = trackBounds(min, max, 2)
+  assert.deepEqual(bounds, { min, max, step: 2, regularEnd: max, regularSteps: 4, last: 4 })
+  assert.deepEqual(Array.from({ length: 5 }, (_, i) => trackValue(i, bounds)), [min, min + 2, min + 4, min + 6, max])
+})
+
+test('grids remain strictly ordered across changes in floating-point spacing', () => {
+  for (const [min, max, step] of [
+    [-1e16, -1e15, 1],
+    [2 ** 53 - 1, 2 ** 53 + 8, 2],
+    [2 ** 54 + 8, 2 ** 54 + 12, 1],
+  ]) {
+    const bounds = trackBounds(min, max, step)
+    assert.ok(Number.isSafeInteger(bounds.last) && bounds.last > 0)
+    assert.equal(trackValue(0, bounds), min)
+    assert.equal(trackValue(bounds.last, bounds), max)
+    const indices = new Set([0, 1, 2, 3, Math.floor(bounds.last / 2), bounds.last - 1, bounds.last])
+    for (const index of indices) {
+      if (index < 0 || index > bounds.last) continue
+      const value = trackValue(index, bounds)
+      assert.equal(trackIndex(value, bounds), index, `round trip: ${min}, ${max}, ${step}, ${index}`)
+      if (index < bounds.last) assert.ok(trackValue(index + 1, bounds) > value, `strict ordering: ${min}, ${max}, ${step}, ${index}`)
+    }
+  }
+})
+
+test('thumb ordering is numeric and zero and larger gaps constrain both neighbors', () => {
+  const bounds = trackBounds(0, 20, 1)
+  const values = Object.freeze([12, 2, 10, 1])
+  assert.deepEqual(trackPositions(values, bounds, 0), [1, 2, 10, 12])
+  assert.deepEqual(trackPositions(values, bounds, 2), [1, 3, 10, 12])
+  assert.deepEqual(thumbBounds([0, 0], 0, bounds, 0), { min: 0, max: 0 })
+  assert.deepEqual(thumbBounds([1, 8, 15], 1, bounds, 3), { min: 4, max: 12 })
+  const partial = trackBounds(0, 10, 3)
+  assert.deepEqual(thumbBounds([0, 4], 0, partial, 3), { min: 0, max: 0 })
+  assert.deepEqual(thumbBounds([0, 4], 1, partial, 3), { min: 3, max: 4 })
+})
