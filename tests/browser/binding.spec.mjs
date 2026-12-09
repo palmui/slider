@@ -1,4 +1,4 @@
-import {test,expect} from '@playwright/test'
+import {test,expect} from './coverage-fixture.mjs'
 test.beforeEach(async({page})=>{await page.goto('/tests/browser/fixture.html');await expect(page.locator('body')).toHaveAttribute('data-ready','true')})
 test('elastic range handles keyboard, click, readonly and native form reset',async({page})=>{
   const input=page.getByRole('slider',{name:'Volume'}),root=page.locator('#elastic')
