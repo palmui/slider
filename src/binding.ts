@@ -67,7 +67,11 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
     if(input.max!==max)input.max=max
     if(input.step!==step)input.step=step
     if(input.value!==current)input.value=current
-    if(input.disabled!==disabled)input.disabled=disabled
+    if(input.disabled!==disabled){
+      input.disabled=disabled
+      // A native blur can publish a newer render or retire this binding.
+      if(destroyed||ticket!==renderRevision){if(failed)throw cause;return false}
+    }
     ariaReadonly(input,readonly)
     root.toggleAttribute('data-disabled',disabled);root.toggleAttribute('data-readonly',readonly)
     style(root,'--palm-slider-progress',`${progress()*100}%`)
@@ -226,7 +230,11 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
       if(input.max!==max)input.max=max
       if(input.step!=='any')input.step='any'
       if(input.value!==value)input.value=value
-      if(input.disabled!==disabled)input.disabled=disabled
+      if(input.disabled!==disabled){
+        input.disabled=disabled
+        // A native blur can publish a newer render or retire this binding.
+        if(destroyed||ticket!==renderRevision){if(failed)throw cause;return false}
+      }
       ariaReadonly(input,readonly);attr(input,'aria-orientation',orientation);attr(input,'aria-valuemin',min);attr(input,'aria-valuemax',max);attr(input,'aria-valuetext',formatted[index]!)
       style(element,'--palm-slider-track-position',`${position(current[index]!)}%`)
       element.toggleAttribute('data-active',gesture?.index===index)
@@ -236,7 +244,10 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     for(const {element,value} of marks){
       style(element,'--palm-slider-track-position',`${position(value)}%`)
       element.toggleAttribute('data-in-range',value>=(thumbs.length>1?current[0]!:bounds.min)&&value<=current.at(-1)!)
-      if(element.tagName==='BUTTON'&&(element as HTMLButtonElement).disabled!==(disabled||readonly))(element as HTMLButtonElement).disabled=disabled||readonly
+      if(element.tagName==='BUTTON'&&(element as HTMLButtonElement).disabled!==(disabled||readonly)){
+        (element as HTMLButtonElement).disabled=disabled||readonly
+        if(destroyed||ticket!==renderRevision){if(failed)throw cause;return false}
+      }
     }
     if(summary&&summaryText!==undefined)text(summary,summaryText)
     if(failed){cancel();throw cause}
