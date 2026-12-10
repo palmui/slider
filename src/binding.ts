@@ -109,8 +109,9 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   function start(event:PointerEvent){
     if(destroyed||locked()||gesture||!event.isPrimary||event.button!==0||event.defaultPrevented)return
     const rect=root.getBoundingClientRect();if(rect.width<=0)return
+    const ticket=revision
     event.preventDefault();input.focus({preventScroll:true})
-    if(destroyed||locked()||gesture)return
+    if(destroyed||locked()||gesture||ticket!==revision)return
     try{root.setPointerCapture(event.pointerId)}catch{return}
     gesture={id:event.pointerId,x:event.clientX,y:event.clientY,ratio:progress(),left:rect.left,width:rect.width,direction:rtl(root)?-1:1,moved:false,changed:false}
     root.setAttribute('data-pressed','')
@@ -283,8 +284,9 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     const hit=thumbs.findIndex(({element})=>{if(!element.contains(event.target as Node))return false;const r=element.getBoundingClientRect();return event.clientX>=r.left&&event.clientX<=r.right&&event.clientY>=r.top&&event.clientY<=r.bottom})
     const index=hit>=0?hit:nearest(bounds.min+clampNumber(ratio,0,1)*(bounds.max-bounds.min))
     const offset=hit>=0&&bounds.max>bounds.min?(trackValue(positions[index]!,bounds)-bounds.min)/(bounds.max-bounds.min)-ratio:0
+    const ticket=revision
     event.preventDefault();thumbs[index]!.input.focus({preventScroll:true})
-    if(destroyed||locked()||gesture)return
+    if(destroyed||locked()||gesture||ticket!==revision)return
     try{axis.setPointerCapture(event.pointerId)}catch{return}
     gesture={id:event.pointerId,index,x:event.clientX,y:event.clientY,offset,measure,moved:false,changed:false}
     render()
