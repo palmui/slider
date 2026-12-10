@@ -70,6 +70,8 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
     if(changed)resetRevision++
     value=normalized;if(changed||reconcile)render()
     if(changed&&notify)options.onInput?.(normalized)
+    // Consumer callbacks can lock the containing fieldset without changing our revision.
+    if(locked()&&gesture)cancel()
     return changed
   }
   function seek(ratio:number){return update(bounds.min+clampNumber(ratio,0,1)*(bounds.max-bounds.min),true,false)}
@@ -110,7 +112,7 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
       }
       if(gesture!==drag)return
       const changed=drag.changed;cancel()
-      if(changed&&!destroyed)options.onCommit?.(value)
+      if(changed&&!destroyed&&!locked())options.onCommit?.(value)
     }else cancel()
   }
   const release=claimSlider(root,[input])
@@ -118,7 +120,7 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   try{
   listen(root,'pointerdown',start,cleanups);listen(root,'pointermove',move,cleanups)
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)listen(root,type,finish,cleanups)
-  listen(input,'input',()=>{if(locked()){render();return}const before=revision;if(update(input.valueAsNumber)&&!destroyed&&before===revision)options.onCommit?.(value)},cleanups)
+  listen(input,'input',()=>{if(locked()){render();return}const before=revision;if(update(input.valueAsNumber)&&!destroyed&&!locked()&&before===revision)options.onCommit?.(value)},cleanups)
   listen(input,'keydown',event=>{if(locked()&&isValueKey(event.key))event.preventDefault()},cleanups)
   cleanups.push(listenFormReset(input,{capture(){
     const ticket=resetRevision
@@ -206,7 +208,9 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     if(next===positions[index])return false
     const before=revision
     resetRevision++;positions[index]=next;render();options.onInput?.(values())
-    if(commit&&!destroyed&&before===revision)options.onCommit?.(values())
+    // Reconcile inherited form locks immediately, including during a captured drag.
+    if(locked()&&gesture)cancel()
+    if(commit&&!destroyed&&!locked()&&before===revision)options.onCommit?.(values())
     return true
   }
   function cancel(){
@@ -244,7 +248,7 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
       if(!drag.moved&&Math.max(x,y)>=3&&(orientation==='vertical'?x>y:y>x)){cancel();return}
       seek(event,drag)
       if(gesture!==drag)return
-      const changed=drag.changed;cancel();if(changed&&!destroyed)options.onCommit?.(values())
+      const changed=drag.changed;cancel();if(changed&&!destroyed&&!locked())options.onCommit?.(values())
     }else cancel()
   }
   const release=claimSlider(root,thumbs.map(thumb=>thumb.input))
