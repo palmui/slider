@@ -33,7 +33,7 @@ trackValue(trackIndex(1, grid), grid); // 1
 
 Track indices use exact decimal quotient arithmetic and are limited to safe integers. An impractically fine step may be widened to a representable spacing at extreme magnitudes; the minimum and maximum remain reachable. Partial end steps are still included, and nearest-value ties select the higher value. Ordinary decimal grids retain their requested step.
 
-Native track thumbs must initially share one form owner. Both bindings respect disabled fieldsets and suppress stale commits if an onInput callback authoritatively changes the value, locks or destroys the binding. Setting an unchanged value does not cancel an active gesture.
+Native track thumbs must initially share one form owner. Both bindings respect disabled fieldsets and suppress stale commits if an onInput callback authoritatively changes the value, locks or destroys the binding. Setting an unchanged value does not cancel an active gesture. A changed discrete keyboard or native input action supersedes a captured pointer gesture. Reentrant input changes publish only the newest accepted commit.
 
 If a formatter throws, the binding synchronizes its numeric presentation and native form values, cancels the active gesture, and propagates the original exception. A newer reentrant update is not overwritten. If an input or commit callback throws, the already applied value is retained, the gesture is canceled, and the original exception is propagated. No successful commit is emitted after a failed input callback.
 

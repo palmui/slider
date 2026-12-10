@@ -80,13 +80,21 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   }
   function update(next:number,notify=true,reconcile=true){
     const normalized=snapSliderValue(next,bounds),changed=value!==normalized
-    if(changed)resetRevision++
+    // Native input is a discrete action; pointer movement is not. A changed
+    // discrete action owns its commit and supersedes any captured drag.
+    const discrete=notify&&reconcile
+    if(changed){
+      resetRevision++
+      if(discrete){revision++;if(gesture)cancel()}
+    }
+    const before=revision
     value=normalized
     if((changed||reconcile)&&!render())return changed
     try{if(changed&&notify)options.onInput?.(normalized)}
     catch(error){if(gesture)cancel();throw error}
     // Consumer callbacks can lock the containing fieldset without changing our revision.
     if(locked()&&gesture)cancel()
+    if(changed&&discrete&&!destroyed&&!locked()&&before===revision)commit(value)
     return changed
   }
   function commit(value:number){
@@ -141,7 +149,7 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   render()
   listen(root,'pointerdown',start,cleanups);listen(root,'pointermove',move,cleanups)
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)listen(root,type,finish,cleanups)
-  listen(input,'input',()=>{if(locked()){render();return}const before=revision;if(update(input.valueAsNumber)&&!destroyed&&!locked()&&before===revision)commit(value)},cleanups)
+  listen(input,'input',()=>{if(locked()){render();return}update(input.valueAsNumber)},cleanups)
   listen(input,'keydown',event=>{if(locked()&&isValueKey(event.key))event.preventDefault()},cleanups)
   cleanups.push(listenFormReset(input,{capture(){
     const ticket=resetRevision
@@ -245,6 +253,9 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     if(destroyed||locked()||positions[index]===undefined)return false
     const next=constrain(index,target)
     if(next===positions[index])return false
+    // A changed keyboard, native input or mark action supersedes a drag.
+    // Reentrant discrete updates must not publish the older action's commit.
+    if(commit){revision++;if(gesture)cancel()}
     const before=revision
     resetRevision++;positions[index]=next
     if(!render())return true
