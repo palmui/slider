@@ -136,6 +136,9 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   const release=claimSlider(root,[input])
   function destroy(){if(destroyed)return;destroyed=true;try{cancel()}finally{try{for(const dispose of cleanups)dispose()}finally{release()}}}
   try{
+  // Claim ownership before formatting, but do not expose an interactive
+  // binding until its initial presentation has been rendered successfully.
+  render()
   listen(root,'pointerdown',start,cleanups);listen(root,'pointermove',move,cleanups)
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)listen(root,type,finish,cleanups)
   listen(input,'input',()=>{if(locked()){render();return}const before=revision;if(update(input.valueAsNumber)&&!destroyed&&!locked()&&before===revision)commit(value)},cleanups)
@@ -144,7 +147,6 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
     const ticket=resetRevision
     return ()=>{if(ticket===resetRevision){revision++;cancel();update(initial,false)}else render()}
   }}))
-  render()
   }catch(error){destroy();throw error}
   return {get value(){return value},setValue(next){if(!destroyed){const normalized=snapSliderValue(next,bounds);resetRevision++;if(normalized!==value){revision++;cancel();update(normalized,false)}else if(!formatting)render()}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy}
 }
@@ -297,6 +299,9 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
   const release=claimSlider(root,thumbs.map(thumb=>thumb.input))
   function destroy(){if(destroyed)return;destroyed=true;try{cancel()}finally{try{for(const dispose of cleanups)dispose()}finally{release()}}}
   try{
+  // As with the elastic binding, initial application formatting must not
+  // enter an input handler before the first render has finished.
+  render()
   listen(axis,'pointerdown',start,cleanups);listen(axis,'pointermove',move,cleanups)
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)listen(axis,type,finish,cleanups)
   for(const [index,{input}] of thumbs.entries()){
@@ -315,7 +320,6 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     const ticket=resetRevision
     return ()=>{if(ticket===resetRevision){revision++;cancel();positions=[...initial]}render()}
   }}))
-  render()
   }catch(error){destroy();throw error}
   return {get value(){return values()},setValue(next){if(!destroyed){const normalized=normalize(next);resetRevision++;if(normalized.some((position,i)=>position!==positions[i])){revision++;cancel();positions=normalized;render()}else if(!formatting)render()}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy}
 }
