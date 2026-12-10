@@ -35,6 +35,8 @@ Track indices use exact decimal quotient arithmetic and are limited to safe inte
 
 Native track thumbs must initially share one form owner. Both bindings respect disabled fieldsets and suppress stale commits if an onInput callback authoritatively changes the value, locks or destroys the binding. Setting an unchanged value does not cancel an active gesture.
 
+If a formatter throws, the binding synchronizes its numeric presentation and native form values, cancels the active gesture, and propagates the original exception. A newer reentrant update is not overwritten. If an input or commit callback throws, the already applied value is retained, the gesture is canceled, and the original exception is propagated. No successful commit is emitted after a failed input callback.
+
 ## Component guides
 
 [slider](https://github.com/palmui/palmui.github.io/blob/main/docs/components/slider.md). [Vue adapter](https://github.com/palmui/vue/tree/main/packages/slider). The gallery uses pinned dependencies; its examples are not a complete reference for every source revision.

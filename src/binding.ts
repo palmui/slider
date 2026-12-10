@@ -56,10 +56,12 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
     const ticket=++renderRevision,current=String(value)
     // Resolve application formatting before writing the presentation. A
     // nested binding update owns its render; a retired binding owns none.
-    let formatted:string
+    let formatted:string,failed=false,cause:unknown
     formatting++
-    try{formatted=options.format?.(value)??current}finally{formatting--}
-    if(destroyed||ticket!==renderRevision)return false
+    try{formatted=options.format?.(value)??current}
+    catch(error){failed=true;cause=error;formatted=current}
+    finally{formatting--}
+    if(destroyed||ticket!==renderRevision){if(failed)throw cause;return false}
     const min=String(bounds.min),max=String(bounds.max),step=String(bounds.step)
     if(input.min!==min)input.min=min
     if(input.max!==max)input.max=max
@@ -71,6 +73,9 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
     style(root,'--palm-slider-progress',`${progress()*100}%`)
     if(output)text(output,formatted)
     if(options.format)attr(input,'aria-valuetext',formatted)
+    // Keep native values and the numeric presentation coherent on failure.
+    // The original exception remains visible to the caller.
+    if(failed){cancel();throw cause}
     return true
   }
   function update(next:number,notify=true,reconcile=true){
@@ -78,10 +83,14 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
     if(changed)resetRevision++
     value=normalized
     if((changed||reconcile)&&!render())return changed
-    if(changed&&notify)options.onInput?.(normalized)
+    try{if(changed&&notify)options.onInput?.(normalized)}
+    catch(error){if(gesture)cancel();throw error}
     // Consumer callbacks can lock the containing fieldset without changing our revision.
     if(locked()&&gesture)cancel()
     return changed
+  }
+  function commit(value:number){
+    try{options.onCommit?.(value)}catch(error){if(gesture)cancel();throw error}
   }
   function seek(ratio:number){return update(bounds.min+clampNumber(ratio,0,1)*(bounds.max-bounds.min),true,false)}
   function cancel(){
@@ -121,7 +130,7 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
       }
       if(gesture!==drag)return
       const changed=drag.changed;cancel()
-      if(changed&&!destroyed&&!locked())options.onCommit?.(value)
+      if(changed&&!destroyed&&!locked())commit(value)
     }else cancel()
   }
   const release=claimSlider(root,[input])
@@ -129,7 +138,7 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   try{
   listen(root,'pointerdown',start,cleanups);listen(root,'pointermove',move,cleanups)
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)listen(root,type,finish,cleanups)
-  listen(input,'input',()=>{if(locked()){render();return}const before=revision;if(update(input.valueAsNumber)&&!destroyed&&!locked()&&before===revision)options.onCommit?.(value)},cleanups)
+  listen(input,'input',()=>{if(locked()){render();return}const before=revision;if(update(input.valueAsNumber)&&!destroyed&&!locked()&&before===revision)commit(value)},cleanups)
   listen(input,'keydown',event=>{if(locked()&&isValueKey(event.key))event.preventDefault()},cleanups)
   cleanups.push(listenFormReset(input,{capture(){
     const ticket=resetRevision
@@ -177,8 +186,8 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
   function render(){
     if(destroyed)return false
     const ticket=++renderRevision,current=values()
-    const formatted:string[]=[]
-    let summaryText:string|undefined
+    let formatted:string[]=[]
+    let summaryText:string|undefined,failed=false,cause:unknown
     formatting++
     try{
       for(const value of current){
@@ -188,8 +197,12 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
       // A caller receives a separate snapshot, not the array used to render
       // the native controls and their constraints.
       if(summary)summaryText=options.formatSummary?.([...current])??formatted.join(' – ')
+    }catch(error){
+      failed=true;cause=error
+      formatted=current.map(String)
+      summaryText=formatted.join(' – ')
     }finally{formatting--}
-    if(destroyed||ticket!==renderRevision)return false
+    if(destroyed||ticket!==renderRevision){if(failed)throw cause;return false}
     root.toggleAttribute('data-disabled',disabled);root.toggleAttribute('data-readonly',readonly)
     attr(root,'data-orientation',orientation)
     const start=position(thumbs.length>1?current[0]!:bounds.min),end=position(current.at(-1)!)
@@ -215,6 +228,7 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
       if(element.tagName==='BUTTON'&&(element as HTMLButtonElement).disabled!==(disabled||readonly))(element as HTMLButtonElement).disabled=disabled||readonly
     }
     if(summary&&summaryText!==undefined)text(summary,summaryText)
+    if(failed){cancel();throw cause}
     return true
   }
   function constrain(index:number,target:number){const limit=thumbBounds(positions,index,bounds,gap);return clampNumber(target,limit.min,limit.max)}
@@ -232,11 +246,15 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     const before=revision
     resetRevision++;positions[index]=next
     if(!render())return true
-    options.onInput?.(values())
+    try{options.onInput?.(values())}
+    catch(error){if(gesture)cancel();throw error}
     // Reconcile inherited form locks immediately, including during a captured drag.
     if(locked()&&gesture)cancel()
-    if(commit&&!destroyed&&!locked()&&before===revision)options.onCommit?.(values())
+    if(commit&&!destroyed&&!locked()&&before===revision)publishCommit(values())
     return true
+  }
+  function publishCommit(value:readonly number[]){
+    try{options.onCommit?.(value)}catch(error){if(gesture)cancel();throw error}
   }
   function cancel(){
     const drag=gesture;gesture=undefined
@@ -273,7 +291,7 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
       if(!drag.moved&&Math.max(x,y)>=3&&(orientation==='vertical'?x>y:y>x)){cancel();return}
       seek(event,drag)
       if(gesture!==drag)return
-      const changed=drag.changed;cancel();if(changed&&!destroyed&&!locked())options.onCommit?.(values())
+      const changed=drag.changed;cancel();if(changed&&!destroyed&&!locked())publishCommit(values())
     }else cancel()
   }
   const release=claimSlider(root,thumbs.map(thumb=>thumb.input))
