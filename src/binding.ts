@@ -325,7 +325,14 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     listen(input,'input',()=>{if(!update(index,trackIndex(input.valueAsNumber,bounds)))render()},cleanups)
   }
   for(const {element,value} of marks)if(element.tagName==='BUTTON'){
-    (element as HTMLButtonElement).type='button';listen(element,'click',()=>{if(locked())return;const index=nearest(value);thumbs[index]!.input.focus({preventScroll:true});update(index,trackIndex(value,bounds))},cleanups)
+    (element as HTMLButtonElement).type='button';listen(element,'click',event=>{
+      if(event.defaultPrevented||locked()||element.matches(':disabled'))return
+      const ticket=revision,index=nearest(value)
+      thumbs[index]!.input.focus({preventScroll:true})
+      // Focus handlers can change the authoritative value or disable this mark.
+      if(ticket!==revision||element.matches(':disabled'))return
+      update(index,trackIndex(value,bounds))
+    },cleanups)
   }
   cleanups.push(listenFormReset(thumbs[0]!.input,{capture(){
     const ticket=resetRevision
