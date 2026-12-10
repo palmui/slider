@@ -81,8 +81,14 @@ async function runResourceCase({ kind, scenario }) {
       binding.setValue(edited)
       firstForm.addEventListener('reset', event => event.preventDefault(), { once: true })
       firstForm.reset(); await afterReset(); state(binding, edited, firstForm)
-      for (const { input } of thumbs) input.setAttribute('form', secondForm.id)
+      // The reset was captured for the old owner, but the form changes
+      // during native dispatch, before the deferred continuation runs.
+      firstForm.addEventListener('reset', () => {
+        for (const { input } of thumbs) input.setAttribute('form', secondForm.id)
+      }, { once: true })
+      firstForm.reset(); await afterReset()
       eq(thumbs.every(t => t.input.form === secondForm), true, 'form owner actually changed')
+      state(binding, edited, secondForm)
       firstForm.reset(); await afterReset(); state(binding, edited, secondForm)
       secondForm.reset(); await afterReset(); state(binding, initial, secondForm)
       binding.setValue(edited)
@@ -102,6 +108,9 @@ async function runResourceCase({ kind, scenario }) {
       state(current, replacement, firstForm)
       eq(retired.value, edited, 'pending reset cannot mutate retired model')
       retired.setValue(initial); retired.destroy()
+      let duplicate
+      try { mount(replacement) } catch (error) { duplicate = error }
+      eq(duplicate instanceof Error, true, 'retired destroy must not release current ownership')
       state(current, replacement, firstForm)
       nativeEdit(50)
       const accepted = track ? [50, 95] : 50
