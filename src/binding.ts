@@ -50,9 +50,17 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   let gesture:{id:number;x:number;y:number;ratio:number;left:number;width:number;direction:1|-1;moved:boolean;changed:boolean}|undefined
   const cleanups:(()=>void)[]=[]
   function progress(){return bounds.max>bounds.min?(value-bounds.min)/(bounds.max-bounds.min):0}
+  let renderRevision=0,formatting=0
   function render(){
-    if(destroyed)return
-    const min=String(bounds.min),max=String(bounds.max),step=String(bounds.step),current=String(value)
+    if(destroyed)return false
+    const ticket=++renderRevision,current=String(value)
+    // Resolve application formatting before writing the presentation. A
+    // nested binding update owns its render; a retired binding owns none.
+    let formatted:string
+    formatting++
+    try{formatted=options.format?.(value)??current}finally{formatting--}
+    if(destroyed||ticket!==renderRevision)return false
+    const min=String(bounds.min),max=String(bounds.max),step=String(bounds.step)
     if(input.min!==min)input.min=min
     if(input.max!==max)input.max=max
     if(input.step!==step)input.step=step
@@ -61,14 +69,15 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
     ariaReadonly(input,readonly)
     root.toggleAttribute('data-disabled',disabled);root.toggleAttribute('data-readonly',readonly)
     style(root,'--palm-slider-progress',`${progress()*100}%`)
-    const formatted=options.format?.(value)??current
     if(output)text(output,formatted)
     if(options.format)attr(input,'aria-valuetext',formatted)
+    return true
   }
   function update(next:number,notify=true,reconcile=true){
     const normalized=snapSliderValue(next,bounds),changed=value!==normalized
     if(changed)resetRevision++
-    value=normalized;if(changed||reconcile)render()
+    value=normalized
+    if((changed||reconcile)&&!render())return changed
     if(changed&&notify)options.onInput?.(normalized)
     // Consumer callbacks can lock the containing fieldset without changing our revision.
     if(locked()&&gesture)cancel()
@@ -128,7 +137,7 @@ export function mountElasticSlider(root:HTMLElement,input:HTMLInputElement,optio
   }}))
   render()
   }catch(error){destroy();throw error}
-  return {get value(){return value},setValue(next){if(!destroyed){const normalized=snapSliderValue(next,bounds);resetRevision++;if(normalized!==value){revision++;cancel();update(normalized,false)}else render()}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy}
+  return {get value(){return value},setValue(next){if(!destroyed){const normalized=snapSliderValue(next,bounds);resetRevision++;if(normalized!==value){revision++;cancel();update(normalized,false)}else if(!formatting)render()}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy}
 }
 
 export interface TrackThumb {readonly element:HTMLElement;readonly input:HTMLInputElement}
@@ -164,15 +173,28 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
   const format=(value:number)=>options.format?.(value)??String(value)
   const position=(value:number)=>{const ratio=bounds.max>bounds.min?(value-bounds.min)/(bounds.max-bounds.min):0;return(inverted?1-ratio:ratio)*100}
   let gesture:{id:number;index:number;x:number;y:number;offset:number;measure:(e:PointerEvent)=>number;moved:boolean;changed:boolean}|undefined
+  let renderRevision=0,formatting=0
   function render(){
-    if(destroyed)return
-    const current=values()
+    if(destroyed)return false
+    const ticket=++renderRevision,current=values()
+    const formatted:string[]=[]
+    let summaryText:string|undefined
+    formatting++
+    try{
+      for(const value of current){
+        formatted.push(format(value))
+        if(destroyed||ticket!==renderRevision)return false
+      }
+      // A caller receives a separate snapshot, not the array used to render
+      // the native controls and their constraints.
+      if(summary)summaryText=options.formatSummary?.([...current])??formatted.join(' – ')
+    }finally{formatting--}
+    if(destroyed||ticket!==renderRevision)return false
     root.toggleAttribute('data-disabled',disabled);root.toggleAttribute('data-readonly',readonly)
     attr(root,'data-orientation',orientation)
     const start=position(thumbs.length>1?current[0]!:bounds.min),end=position(current.at(-1)!)
     style(rail,'--palm-slider-track-start',`${Math.min(start,end)}%`)
     style(rail,'--palm-slider-track-length',`${Math.abs(start-end)}%`)
-    const formatted=current.map(format)
     for(const [index,{element,input}] of thumbs.entries()){
       const limit=thumbBounds(positions,index,bounds,gap)
       const min=String(trackValue(limit.min,bounds)),max=String(trackValue(limit.max,bounds)),value=String(current[index])
@@ -192,7 +214,8 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
       element.toggleAttribute('data-in-range',value>=(thumbs.length>1?current[0]!:bounds.min)&&value<=current.at(-1)!)
       if(element.tagName==='BUTTON'&&(element as HTMLButtonElement).disabled!==(disabled||readonly))(element as HTMLButtonElement).disabled=disabled||readonly
     }
-    if(summary)text(summary,options.formatSummary?.(current)??formatted.join(' – '))
+    if(summary&&summaryText!==undefined)text(summary,summaryText)
+    return true
   }
   function constrain(index:number,target:number){const limit=thumbBounds(positions,index,bounds,gap);return clampNumber(target,limit.min,limit.max)}
   function nearest(value:number){
@@ -207,7 +230,9 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     const next=constrain(index,target)
     if(next===positions[index])return false
     const before=revision
-    resetRevision++;positions[index]=next;render();options.onInput?.(values())
+    resetRevision++;positions[index]=next
+    if(!render())return true
+    options.onInput?.(values())
     // Reconcile inherited form locks immediately, including during a captured drag.
     if(locked()&&gesture)cancel()
     if(commit&&!destroyed&&!locked()&&before===revision)options.onCommit?.(values())
@@ -274,5 +299,5 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
   }}))
   render()
   }catch(error){destroy();throw error}
-  return {get value(){return values()},setValue(next){if(!destroyed){const normalized=normalize(next);resetRevision++;if(normalized.some((position,i)=>position!==positions[i])){revision++;cancel();positions=normalized}render()}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy}
+  return {get value(){return values()},setValue(next){if(!destroyed){const normalized=normalize(next);resetRevision++;if(normalized.some((position,i)=>position!==positions[i])){revision++;cancel();positions=normalized;render()}else if(!formatting)render()}},setDisabled(next){if(!destroyed&&next!==disabled){revision++;cancel();disabled=next;render()}},setReadonly(next){if(!destroyed&&next!==readonly){revision++;cancel();readonly=next;render()}},destroy}
 }
