@@ -108,7 +108,6 @@
   --palm-track-hit: var(--palm-space-8);
   --palm-track-depth: calc(1.5 * var(--palm-space-1));
   --palm-track-knob: var(--palm-space-5);
-  --palm-track-bubble-x: -50%;
   --palm-track-bubble-y: 0px;
   --palm-track-tone: var(--palm-color-accent-text);
   --palm-track-active: var(--palm-slider-track-custom, var(--palm-track-tone));
@@ -135,8 +134,12 @@
 .palm-ui-slider-track__axis { position: relative; block-size: var(--palm-track-hit); flex: none; touch-action: pan-y; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .palm-ui-slider-track[data-readonly] .palm-ui-slider-track__axis,
 .palm-ui-slider-track[data-disabled] .palm-ui-slider-track__axis { cursor: default; }
-.palm-ui-slider-track[data-value="always"][data-orientation="horizontal"] .palm-ui-slider-track__axis { margin-block-start: var(--palm-space-8); }
-.palm-ui-slider-track[data-mark-labels][data-orientation="horizontal"] .palm-ui-slider-track__axis { margin-block-end: var(--palm-space-8); }
+.palm-ui-slider-track[data-orientation="horizontal"]:not([data-value="never"]) .palm-ui-slider-track__axis:has(.palm-ui-slider-track__bubble) {
+  margin-block-start: calc(var(--palm-space-4) + var(--palm-track-values-height, var(--palm-font-size-xs) * 1.4));
+}
+.palm-ui-slider-track[data-mark-labels][data-orientation="horizontal"] .palm-ui-slider-track__axis {
+  margin-block-end: var(--palm-track-marks-height, var(--palm-space-8));
+}
 .palm-ui-slider-track__rail {
   position: absolute;
   inset-inline: calc(var(--palm-track-hit) / 2);
@@ -150,18 +153,19 @@
 :is(.palm-ui-slider-track__fill, .palm-ui-slider-track__mark, .palm-ui-slider-track__thumb, .palm-ui-slider-track__mark-label) { position: absolute; }
 .palm-ui-slider-track__fill { inset-block: 0; inset-inline-start: var(--palm-slider-track-start); inline-size: var(--palm-slider-track-length); border-radius: inherit; background: var(--palm-track-active); }
 .palm-ui-slider-track__mark {
-  inset-block-start: 50%; inset-inline-start: var(--palm-slider-track-position);
+  inset-block-start: 50%; inset-inline-start: calc(var(--palm-slider-track-position) - var(--palm-space-1) / 2);
   inline-size: var(--palm-space-1); block-size: var(--palm-space-1);
-  translate: -50% -50%; border-radius: var(--palm-radius-full); background: var(--palm-color-text-secondary); pointer-events: none;
+  translate: 0 -50%; border-radius: var(--palm-radius-full); background: var(--palm-color-text-secondary); pointer-events: none;
 }
 .palm-ui-slider-track__mark[data-in-range] { background: var(--palm-color-bg-surface); }
 .palm-ui-slider-track__thumb {
-  display: grid; place-items: center; z-index: 1; inset-block-start: 50%; inset-inline-start: var(--palm-slider-track-position);
-  inline-size: var(--palm-track-hit); block-size: var(--palm-track-hit); translate: -50% -50%;
+  display: grid; place-items: center; z-index: 1; inset-block-start: 50%;
+  inset-inline-start: calc(var(--palm-slider-track-position) - var(--palm-track-hit) / 2);
+  inline-size: var(--palm-track-hit); block-size: var(--palm-track-hit); translate: 0 -50%;
 }
-:is(.palm-ui-slider-track__thumb, .palm-ui-slider-track__mark, .palm-ui-slider-track__mark-label):dir(rtl) { translate: 50% -50%; }
 .palm-ui-slider-track__thumb:is(:has(:focus-visible), [data-active]) { z-index: 2; }
-.palm-ui-slider-track__native { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0; cursor: inherit; }
+/* Let the axis own pointer capture. The range remains focusable for keyboards and assistive technology. */
+.palm-ui-slider-track__native { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0; pointer-events: none; }
 .palm-ui-slider-track__knob {
   inline-size: var(--palm-track-knob); block-size: var(--palm-track-knob);
   box-sizing: border-box; border: var(--palm-control-border-width) solid var(--palm-track-active);
@@ -172,38 +176,54 @@
 .palm-ui-slider-track__native:focus-visible + .palm-ui-slider-track__knob { outline: 2px solid var(--palm-color-focus); outline-offset: 3px; }
 .palm-ui-slider-track__thumb[data-active] .palm-ui-slider-track__knob { scale: 1.12; }
 .palm-ui-slider-track__bubble {
-  position: absolute; z-index: 2; inset-block-end: calc(50% + var(--palm-track-knob) / 2 + var(--palm-space-2)); left: 50%;
-  translate: var(--palm-track-bubble-x) calc(var(--palm-track-bubble-y) + var(--palm-space-1)); padding: var(--palm-space-1) var(--palm-space-2);
+  position: absolute; z-index: 2; inset-block-end: calc(50% + var(--palm-track-knob) / 2 + var(--palm-space-2) + var(--palm-track-label-row, 0px));
+  inline-size: max-content; box-sizing: border-box;
+  translate: 0 calc(var(--palm-track-bubble-y) + var(--palm-space-1)); padding: var(--palm-space-1) var(--palm-space-2);
   max-inline-size: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
   border: var(--palm-control-border-width) solid var(--palm-color-border-subtle); border-radius: var(--palm-radius-sm);
   background: var(--palm-color-bg-surface-raised); color: var(--palm-color-text-primary);
   font-size: var(--palm-font-size-xs); font-variant-numeric: tabular-nums;
   opacity: 0; transition: translate var(--palm-motion-duration-fast) var(--palm-motion-easing-standard), opacity var(--palm-motion-duration-fast) var(--palm-motion-easing-standard);
 }
+/* Center text using logical insets. Direction can change independently of the page language. */
+.palm-ui-slider-track[data-orientation="horizontal"] .palm-ui-slider-track__bubble {
+  --palm-track-center: calc(50% + var(--palm-track-label-shift, 0px));
+  inset-inline: calc(var(--palm-track-center) - 4rem) calc(100% - var(--palm-track-center) - 4rem);
+  margin-inline: auto;
+}
 .palm-ui-slider-track[data-value="always"] .palm-ui-slider-track__bubble,
-.palm-ui-slider-track__thumb:is([data-active], :has(:focus-visible)) .palm-ui-slider-track__bubble { opacity: 1; translate: var(--palm-track-bubble-x) var(--palm-track-bubble-y); }
+.palm-ui-slider-track__thumb:is([data-active], :has(:focus-visible)) .palm-ui-slider-track__bubble { opacity: 1; translate: 0 var(--palm-track-bubble-y); }
 @media (hover: hover) {
   .palm-ui-slider-track:not([data-disabled]) .palm-ui-slider-track__thumb:hover { z-index: 2; }
   .palm-ui-slider-track:not([data-disabled], [data-readonly]) .palm-ui-slider-track__thumb:hover .palm-ui-slider-track__knob {
     box-shadow: 0 0 0 var(--palm-space-1) color-mix(in srgb, var(--palm-track-active) 19%, transparent);
   }
-  .palm-ui-slider-track:not([data-disabled]) .palm-ui-slider-track__thumb:hover .palm-ui-slider-track__bubble { opacity: 1; translate: var(--palm-track-bubble-x) var(--palm-track-bubble-y); }
+  .palm-ui-slider-track:not([data-disabled]) .palm-ui-slider-track__thumb:hover .palm-ui-slider-track__bubble { opacity: 1; translate: 0 var(--palm-track-bubble-y); }
   .palm-ui-slider-track__mark-label:hover:not(:disabled) { color: var(--palm-color-text-primary); }
 }
 .palm-ui-slider-track__mark-label {
-  inset-inline-start: var(--palm-slider-track-position); inset-block-start: calc(50% + var(--palm-track-hit) / 2);
-  translate: -50% 0;
-  min-block-size: var(--palm-space-8); min-inline-size: var(--palm-space-6); max-inline-size: min(8rem, 28%); padding: 0 var(--palm-space-1);
+  --palm-track-center: calc(var(--palm-slider-track-position) + var(--palm-track-label-shift, 0px));
+  inset-inline: calc(var(--palm-track-center) - 50%) calc(50% - var(--palm-track-center));
+  margin-inline: auto;
+  inset-block-start: calc(50% + var(--palm-track-hit) / 2 + var(--palm-track-label-row, 0px));
+  min-block-size: var(--palm-space-8); min-inline-size: var(--palm-space-6); inline-size: max-content;
+  max-inline-size: min(8rem, 100%); padding: 0 var(--palm-space-1); box-sizing: border-box;
   border: 0; border-radius: var(--palm-radius-xs); color: var(--palm-color-text-secondary);
   background: transparent; font: inherit; font-size: var(--palm-font-size-xs);
-  cursor: pointer; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
+  cursor: pointer; white-space: normal; overflow-wrap: anywhere;
 }
-.palm-ui-slider-track__mark-label:dir(rtl) { translate: 50% 0; }
 .palm-ui-slider-track__mark-label:disabled { cursor: default; }
 .palm-ui-slider-track__mark-label:focus-visible { outline: 2px solid var(--palm-color-focus); outline-offset: -2px; }
 .palm-ui-slider-track__hint { margin: 0; color: var(--palm-color-text-secondary); font-size: var(--palm-font-size-xs); overflow-wrap: anywhere; }
 .palm-ui-slider-track[data-invalid] .palm-ui-slider-track__hint { color: var(--palm-color-feedback-danger); }
+.palm-ui-slider-track[data-orientation="vertical"] { container-type: inline-size; }
+/* Without marks on the opposite side the rail can give persistent values more room. */
+.palm-ui-slider-track[data-orientation="vertical"][data-value="always"]:not([data-mark-labels]) .palm-ui-slider-track__axis {
+  --palm-track-reserve: clamp(0px, 5rem - 50cqi, 50cqi - var(--palm-track-hit) / 2);
+  margin-inline-end: calc(50% - var(--palm-track-hit) / 2 - var(--palm-track-reserve));
+}
 .palm-ui-slider-track[data-orientation="vertical"] .palm-ui-slider-track__axis {
+  min-block-size: var(--palm-track-min-height, 0px);
   inline-size: var(--palm-track-hit); block-size: var(--palm-slider-vertical-height, 11.25rem); margin-inline: auto; touch-action: pan-x;
 }
 .palm-ui-slider-track[data-orientation="vertical"] .palm-ui-slider-track__rail {
@@ -217,11 +237,14 @@
 }
 .palm-ui-slider-track[data-orientation="vertical"] .palm-ui-slider-track__mark-label {
   inset-inline: calc(50% + var(--palm-track-knob) / 2 + var(--palm-space-2)) auto;
-  inset-block: auto var(--palm-slider-track-position); translate: 0 50%; max-inline-size: 7rem;
+  inset-block: auto calc(var(--palm-slider-track-position) + var(--palm-track-label-shift, 0px));
+  translate: 0 50%; padding-inline: 0;
+  max-inline-size: min(7rem, 50cqi - var(--palm-track-knob) / 2 - var(--palm-space-2));
 }
 .palm-ui-slider-track[data-orientation="vertical"] .palm-ui-slider-track__bubble {
-  --palm-track-bubble-x: 0px;
-  --palm-track-bubble-y: 50%;
+  max-inline-size: min(8rem, 50cqi + var(--palm-track-reserve, 0px) - var(--palm-track-knob) / 2 - var(--palm-space-2));
+  padding-inline: min(3cqi, var(--palm-space-2)); white-space: normal; overflow-wrap: anywhere; text-align: center;
+  --palm-track-bubble-y: calc(50% - var(--palm-track-label-shift, 0px));
   left: auto; inset-inline: auto calc(50% + var(--palm-track-knob) / 2 + var(--palm-space-2)); inset-block-end: 50%;
 }
 @media (pointer: coarse) {

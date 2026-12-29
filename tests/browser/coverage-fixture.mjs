@@ -19,6 +19,7 @@ export const test = base.extend({
         } catch { return false; }
       });
       if (!entries.length) throw new Error('No package module coverage captured: ' + info.title);
+      await writeFile(info.outputPath('test-id.txt'), info.testId);
       await writeFile(info.outputPath('browser-coverage.json'), JSON.stringify(entries));
     }
   }, { auto: true }],

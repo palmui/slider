@@ -1,4 +1,5 @@
 import { listenFormReset } from '@palmui/core'
+import { createTrackLayout, trackThumbHit } from './track-dom.js'
 import { clampNumber } from '@palmui/forms/number'
 import { sliderBounds, snapSliderValue, trackBounds, trackIndex, trackValue, trackPositions, thumbBounds } from './range.js'
 
@@ -186,12 +187,30 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
   let positions=normalize(options.values??thumbs.map(t=>t.input.valueAsNumber))
   const initial=[...positions]
   const orientation=options.orientation??'horizontal',inverted=options.inverted??false
-  let disabled=options.disabled??thumbs.every(t=>t.input.disabled),readonly=options.readonly??false,destroyed=false,revision=0,resetRevision=0
-  const locked=()=>disabled||readonly||thumbs.some(t=>t.input.matches(':disabled'))
+  const allDisabled=thumbs.every(t=>t.input.disabled)
+  let disabled=options.disabled??allDisabled,readonly=options.readonly??false,destroyed=false,revision=0,resetRevision=0
+  const unavailable=(index:number)=>thumbs[index]!.input.matches(':disabled')
+  const locked=(index?:number)=>disabled||readonly||(index===undefined?thumbs.every(t=>t.input.matches(':disabled')):unavailable(index))
+  // All-disabled markup initializes the binding-wide switch. In a mixed
+  // track, only undo disabled attributes the binding itself added.
+  const managed=new Set<HTMLInputElement|HTMLButtonElement>()
+  if(allDisabled)for(const {input} of thumbs)managed.add(input)
+  function syncDisabled(control:HTMLInputElement|HTMLButtonElement,next:boolean){
+    if(next){
+      if(control.disabled)return
+      managed.add(control)
+    }else if(!managed.delete(control))return
+    control.disabled=next
+  }
   const cleanups:(()=>void)[]=[]
+  const layout=createTrackLayout(axis,rail)
+  cleanups.push(layout.destroy)
   const summary=root.querySelector<HTMLElement>('.palm-ui-slider-track__summary')
   const marks=[...rail.querySelectorAll<HTMLElement>('[data-slider-mark]')].flatMap(element=>{
-    const value=Number(element.getAttribute('data-slider-mark'));return Number.isFinite(value)&&value>=bounds.min&&value<=bounds.max?[{element,value}]:[]
+    const raw=element.getAttribute('data-slider-mark')?.trim()
+    if(!raw)return []
+    const value=Number(raw)
+    return Number.isFinite(value)&&value>=bounds.min&&value<=bounds.max?[{element,value}]:[]
   })
   const values=()=>positions.map(index=>trackValue(index,bounds))
   const format=(value:number)=>options.format?.(value)??String(value)
@@ -230,11 +249,9 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
       if(input.max!==max)input.max=max
       if(input.step!=='any')input.step='any'
       if(input.value!==value)input.value=value
-      if(input.disabled!==disabled){
-        input.disabled=disabled
-        // A native blur can publish a newer render or retire this binding.
-        if(destroyed||ticket!==renderRevision){if(failed)throw cause;return false}
-      }
+      syncDisabled(input,disabled)
+      // A native blur can publish a newer render or retire this binding.
+      if(destroyed||ticket!==renderRevision){if(failed)throw cause;return false}
       ariaReadonly(input,readonly);attr(input,'aria-orientation',orientation);attr(input,'aria-valuemin',min);attr(input,'aria-valuemax',max);attr(input,'aria-valuetext',formatted[index]!)
       style(element,'--palm-slider-track-position',`${position(current[index]!)}%`)
       element.toggleAttribute('data-active',gesture?.index===index)
@@ -244,12 +261,13 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     for(const {element,value} of marks){
       style(element,'--palm-slider-track-position',`${position(value)}%`)
       element.toggleAttribute('data-in-range',value>=(thumbs.length>1?current[0]!:bounds.min)&&value<=current.at(-1)!)
-      if(element.tagName==='BUTTON'&&(element as HTMLButtonElement).disabled!==(disabled||readonly)){
-        (element as HTMLButtonElement).disabled=disabled||readonly
+      if(element.tagName==='BUTTON'){
+        syncDisabled(element as HTMLButtonElement,disabled||readonly)
         if(destroyed||ticket!==renderRevision){if(failed)throw cause;return false}
       }
     }
     if(summary&&summaryText!==undefined)text(summary,summaryText)
+    layout.refresh()
     if(failed){cancel();throw cause}
     return true
   }
@@ -257,12 +275,14 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
   function nearest(value:number){
     const target=trackIndex(value,bounds)
     return positions.reduce((best,p,index)=>{
+      if(unavailable(index))return best
+      if(best===-1)return index
       const distance=Math.abs(trackValue(p,bounds)-value),old=Math.abs(trackValue(positions[best]!,bounds)-value)
       return distance<old||(distance===old&&Math.abs(constrain(index,target)-target)<Math.abs(constrain(best,target)-target))?index:best
-    },0)
+    },-1)
   }
   function update(index:number,target:number,commit=true){
-    if(destroyed||locked()||positions[index]===undefined)return false
+    if(destroyed||positions[index]===undefined||locked(index))return false
     const next=constrain(index,target)
     if(next===positions[index])return false
     // A changed keyboard, native input or mark action supersedes a drag.
@@ -274,8 +294,8 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     try{options.onInput?.(values())}
     catch(error){if(gesture)cancel();throw error}
     // Reconcile inherited form locks immediately, including during a captured drag.
-    if(locked()&&gesture)cancel()
-    if(commit&&!destroyed&&!locked()&&before===revision)publishCommit(values())
+    if(gesture&&locked(gesture.index))cancel()
+    if(commit&&!destroyed&&!locked(index)&&before===revision)publishCommit(values())
     return true
   }
   function publishCommit(value:readonly number[]){
@@ -292,12 +312,13 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     if(size<=0)return
     const measure=(e:PointerEvent)=>{const ratio=(vertical?rect.bottom-e.clientY:reverse?rect.right-e.clientX:e.clientX-rect.left)/size;return inverted?1-ratio:ratio}
     const ratio=measure(event)
-    const hit=thumbs.findIndex(({element})=>{if(!element.contains(event.target as Node))return false;const r=element.getBoundingClientRect();return event.clientX>=r.left&&event.clientX<=r.right&&event.clientY>=r.top&&event.clientY<=r.bottom})
+    const hit=trackThumbHit(thumbs.map(t=>t.element),event)
     const index=hit>=0?hit:nearest(bounds.min+clampNumber(ratio,0,1)*(bounds.max-bounds.min))
+    if(index<0||locked(index))return
     const offset=hit>=0&&bounds.max>bounds.min?(trackValue(positions[index]!,bounds)-bounds.min)/(bounds.max-bounds.min)-ratio:0
     const ticket=revision
     event.preventDefault();thumbs[index]!.input.focus({preventScroll:true})
-    if(destroyed||locked()||gesture||ticket!==revision)return
+    if(destroyed||locked(index)||gesture||ticket!==revision)return
     try{axis.setPointerCapture(event.pointerId)}catch{return}
     gesture={id:event.pointerId,index,x:event.clientX,y:event.clientY,offset,measure,moved:false,changed:false}
     render()
@@ -305,24 +326,26 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
   function seek(event:PointerEvent,drag:NonNullable<typeof gesture>){const ratio=clampNumber(drag.measure(event)+drag.offset,0,1);drag.changed=update(drag.index,trackIndex(bounds.min+ratio*(bounds.max-bounds.min),bounds),false)||drag.changed}
   function move(event:PointerEvent){
     const drag=gesture;if(!drag||drag.id!==event.pointerId)return
-    if(locked()){cancel();return}
+    if(locked(drag.index)){cancel();return}
     if(!drag.moved){const x=Math.abs(event.clientX-drag.x),y=Math.abs(event.clientY-drag.y);if(Math.max(x,y)<3)return;if(orientation==='vertical'?x>y:y>x){cancel();return}drag.moved=true}
     seek(event,drag)
   }
   function finish(event:PointerEvent){
     const drag=gesture;if(!drag||drag.id!==event.pointerId)return
     if(event.type==='pointerup'){
-      if(locked()){cancel();return}
+      if(locked(drag.index)){cancel();return}
       const x=Math.abs(event.clientX-drag.x),y=Math.abs(event.clientY-drag.y)
       if(!drag.moved&&Math.max(x,y)>=3&&(orientation==='vertical'?x>y:y>x)){cancel();return}
       seek(event,drag)
       if(gesture!==drag)return
-      const changed=drag.changed;cancel();if(changed&&!destroyed&&!locked())publishCommit(values())
+      const changed=drag.changed;cancel();if(changed&&!destroyed&&!locked(drag.index))publishCommit(values())
     }else cancel()
   }
   const release=claimSlider(root,thumbs.map(thumb=>thumb.input))
   function destroy(){if(destroyed)return;destroyed=true;try{cancel()}finally{try{for(const dispose of cleanups)dispose()}finally{release()}}}
   try{
+  // Release temporary locks before a synchronous remount, including on blur.
+  cleanups.push(()=>{for(const control of managed)if(!allDisabled||control.tagName==='BUTTON')control.disabled=false})
   // As with the elastic binding, initial application formatting must not
   // enter an input handler before the first render has finished.
   render()
@@ -331,7 +354,7 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
   for(const [index,{input}] of thumbs.entries()){
     listen(input,'keydown',event=>{
       if(event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||!isValueKey(event.key))return
-      event.preventDefault();const current=positions[index]!,stride=(event.shiftKey?10:1)*(inverted?-1:1),horizontal=orientation==='horizontal'&&rtl(input)?-1:1
+      event.preventDefault();const current=positions[index]!,stride=(event.shiftKey?10:1)*(inverted?-1:1),horizontal=orientation==='horizontal'&&rtl(axis)?-1:1
       const targets:Record<string,number>={ArrowRight:current+stride*horizontal,ArrowLeft:current-stride*horizontal,ArrowUp:current+stride,ArrowDown:current-stride,Home:0,End:bounds.last,PageUp:current+10,PageDown:current-10}
       const next=targets[event.key];if(next!==undefined)update(index,next)
     },cleanups)
@@ -341,6 +364,7 @@ export function mountTrackSlider(elements:TrackSliderElements,options:TrackSlide
     (element as HTMLButtonElement).type='button';listen(element,'click',event=>{
       if(event.defaultPrevented||locked()||element.matches(':disabled'))return
       const ticket=revision,index=nearest(value)
+      if(index<0)return
       thumbs[index]!.input.focus({preventScroll:true})
       // Focus handlers can change the authoritative value or disable this mark.
       if(ticket!==revision||element.matches(':disabled'))return
